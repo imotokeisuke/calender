@@ -19,7 +19,7 @@ let today = new Date();
 /* ===== 状態（localStorageから即読み込み） ===== */
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
-S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, dp: true, uid: '', name: '', asked: false,
+S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, dp: true, uid: '', name: '', asked: false,
   room: '', members: {}, cals: [], ev: [], posts: [], outbox: [] }, S || {});
 if (!S.uid) S.uid = rid();
 if (!S.sel) S.sel = fmt(today);
@@ -235,7 +235,7 @@ function drawPanel() {
   dp.querySelectorAll('.di[data-i]').forEach(x => x.onclick = () => edit(x.dataset.i));
 }
 function selDay(ds) {
-  S.sel = ds; document.querySelectorAll('#main .bgc').forEach(b => b.classList.toggle('sel', b.dataset.d === ds)); save(); drawPanel();
+  S.sel = ds; if (S.dp === false) S.dp = true; document.querySelectorAll('#main .bgc').forEach(b => b.classList.toggle('sel', b.dataset.d === ds)); save(); drawPanel();
 }
 function gotoDate(ds) { const d = P(ds); ym = [d.getFullYear(), d.getMonth()]; S.sel = ds; S.tab = 'cal'; vr(); cl(); render(); }
 function go(n) { let [y, m] = ym; m += n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ym = [y, m]; render(); }
@@ -303,12 +303,13 @@ function settingsView(M) {
     `<div class="sec" style="display:flex;justify-content:space-between;align-items:center">分類（タップで編集）<button id="ca">＋追加</button></div>` +
     own.map(c => `<div class="row" style="padding:10px 12px"><span data-ce="${esc(c.id)}" style="flex:1"><span class="tag" style="background:${colr(c.color)};color:${colr(c.tc || '#ffffff')}">${esc(c.name)}</span> ✎</span><select data-c="${esc(c.id)}">${[['hide', '相手に非表示'], ['view', '閲覧のみ'], ['edit', '閲覧＆編集可']].map(o => `<option value="${o[0]}" ${c.perm === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`).join('') +
     (others.length ? `<div class="sec">相手の分類</div>` + others.map(c => `<div class="row" style="padding:10px 12px"><span class="tag" style="border:1.5px solid ${colr(c.color)};color:${colr(c.color)}">${esc(c.name)}</span><span class="sub">${esc(nm(c.owner))} · ${c.perm === 'edit' ? '編集できます' : '閲覧のみ'}</span></div>`).join('') : '') +
-    `<div class="sec">表示</div><div class="row" style="padding:10px 12px"><span>六曜を表示</span><input type="checkbox" id="rk" ${S.rk !== false ? 'checked' : ''}></div><div class="row" style="padding:10px 12px"><span>ページ拡大</span><span><button id="zm">−</button> ${Math.round(S.zoom * 100)}% <button id="zp">＋</button></span></div>` +
+    `<div class="sec">表示</div><div class="row" style="padding:10px 12px"><span>六曜を表示</span><input type="checkbox" id="rk" ${S.rk !== false ? 'checked' : ''}></div><div class="row" style="padding:10px 12px"><span>時刻の入力刻み</span><select id="stp"><option value="5" ${S.step !== 1 ? 'selected' : ''}>5分</option><option value="1" ${S.step === 1 ? 'selected' : ''}>1分</option></select></div><div class="row" style="padding:10px 12px"><span>ページ拡大</span><span><button id="zm">−</button> ${Math.round(S.zoom * 100)}% <button id="zp">＋</button></span></div>` +
     `<div class="sec">データ</div><div class="item sub">予定はこの端末に保存され、共有中はFirebaseにも自動でバックアップされます。${S.outbox.length ? '<br>送信待ち: ' + S.outbox.length + '件' : ''}</div>`;
   M.querySelectorAll('select[data-c]').forEach(s => s.onchange = () => { const c = cal(s.dataset.c); c.perm = s.value; upsert('cals', c); });
   M.querySelectorAll('[data-ce]').forEach(x => x.onclick = () => catEdit(x.dataset.ce)); $('#ca').onclick = () => catEdit();
   $('#nm').onchange = e => { S.name = e.target.value.trim(); save(); queue('meta', 'main', { name: true }); };
   $('#rk').onchange = e => { S.rk = e.target.checked; save(); };
+  $('#stp').onchange = e => { S.step = +e.target.value === 1 ? 1 : 5; save(); };
   $('#zp').onclick = () => { S.zoom = Math.min(1.6, +(S.zoom + .1).toFixed(1)); save(); render(); };
   $('#zm').onclick = () => { S.zoom = Math.max(.7, +(S.zoom - .1).toFixed(1)); save(); render(); };
   if (S.room) {
@@ -372,6 +373,13 @@ function doJoin(code, meta, uid) {
 }
 
 /* ===== 予定・分類の編集 ===== */
+const tSel = (id, v, dis) => {
+  const ok = /^\d{2}:\d{2}$/.test(v || ''), hh = ok ? v.slice(0, 2) : '', mm = ok ? v.slice(3, 5) : '00', stp = S.step === 1 ? 1 : 5;
+  const ms = []; for (let i = 0; i < 60; i += stp) ms.push(pad(i)); if (ok && !ms.includes(mm)) { ms.push(mm); ms.sort(); }
+  const hs = ['<option value="">--</option>'].concat(Array.from({ length: 24 }, (_, i) => `<option value="${pad(i)}" ${pad(i) === hh ? 'selected' : ''}>${pad(i)}</option>`)).join('');
+  return `<span class="tp"><select id="${id}h" ${dis}>${hs}</select><span>:</span><select id="${id}m" ${dis || (hh === '' ? 'disabled' : '')}>${ms.map(x => `<option value="${x}" ${x === mm ? 'selected' : ''}>${x}</option>`).join('')}</select></span>`;
+};
+const tv = id => { const h = $('#' + id + 'h').value; return h === '' ? '' : h + ':' + $('#' + id + 'm').value; };
 function edit(id, d) {
   const opts = editable(); let e;
   if (id) e = S.ev.find(x => x.id === id);
@@ -384,17 +392,24 @@ function edit(id, d) {
   const c = cal(e.cal) || opts[0], ro = !(c.owner === S.uid || c.perm === 'edit'), dis = ro ? 'disabled' : '', list = ro ? [c] : opts;
   sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${e.isNew ? '予定を追加' : ro ? '予定（閲覧のみ）' : '予定を編集'}</b><button id="ok" ${dis}>保存</button></div>
 <input class="w" id="f-t" placeholder="タイトル" value="${esc(e.t)}" ${dis}>
-<div class="row"><span>開始</span><span class="two"><input type="date" id="f-d" value="${esc(e.d)}" ${dis}><input type="time" step="300" id="f-s" value="${esc(e.s)}" ${dis}></span></div>
-<div class="row"><span>終了</span><span class="two"><input type="date" id="f-ed" value="${esc(e.ed || e.d)}" ${dis}><input type="time" step="300" id="f-e" value="${esc(e.e)}" ${dis}></span></div>
+<div class="row"><span>開始</span><span class="two"><input type="date" id="f-d" value="${esc(e.d)}" ${dis}>${tSel('f-s', e.s, dis)}</span></div>
+<div class="row"><span>終了</span><span class="two"><input type="date" id="f-ed" value="${esc(e.ed || e.d)}" ${dis}>${tSel('f-e', e.e, dis)}</span></div>
 <div class="row"><span>繰り返し</span><select id="f-r" ${dis}>${[['none', 'なし'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']].map(o => `<option value="${o[0]}" ${e.rep === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
 <div class="row"><span>分類</span><select id="f-c" ${dis}>${list.map(x => `<option value="${esc(x.id)}" ${e.cal === x.id ? 'selected' : ''}>${esc(x.name)}${x.owner !== S.uid ? '（共有）' : ''}</option>`).join('')}</select></div>
 <textarea id="f-m" rows="3" placeholder="メモ・URL" ${dis}>${esc(e.memo)}</textarea><div style="padding:6px 0;font-size:13px">${link(e.memo)}</div>
 ${!e.isNew && e.by ? `<div class="sub">作成: ${esc(nm(e.by))}</div>` : ''}${!e.isNew && !ro ? '<button id="dl" style="color:#ff3b30">削除</button>' : ''}`);
   $('#x').onclick = cl;
+  ['f-s', 'f-e'].forEach(k => { $('#' + k + 'h').onchange = () => { $('#' + k + 'm').disabled = $('#' + k + 'h').value === ''; }; });
+  ['f-sh', 'f-sm'].forEach(id => $('#' + id).addEventListener('change', () => {
+    const a = tv('f-s'); if (!a || $('#f-d').value !== $('#f-ed').value) return;
+    const b = tv('f-e'); if (b && b > a) return;
+    const [h, m] = a.split(':').map(Number), t = Math.min(23 * 60 + 59, h * 60 + m + 60), hh = pad(Math.floor(t / 60)), mm = pad(t % 60);
+    $('#f-eh').value = hh; const sm = $('#f-em'); if (![...sm.options].some(o => o.value === mm)) sm.add(new Option(mm, mm)); sm.value = mm; sm.disabled = false;
+  }));
   $('#f-d').onchange = () => { if ($('#f-ed').value < $('#f-d').value) $('#f-ed').value = $('#f-d').value; };
   $('#ok').onclick = () => {
     const t = $('#f-t').value.trim(); if (!t) return;
-    let dd = $('#f-d').value, ed = $('#f-ed').value || dd, s = $('#f-s').value, en = $('#f-e').value;
+    let dd = $('#f-d').value, ed = $('#f-ed').value || dd, s = tv('f-s'), en = tv('f-e');
     if (!dd) return; if (ed < dd) ed = dd; if (ed === dd && s && en && en < s) en = s;
     const o = Object.assign({}, e, { t, d: dd, ed, s, e: en, rep: $('#f-r').value, cal: $('#f-c').value, memo: $('#f-m').value }); delete o.isNew;
     upsert('ev', o); cl(); render();
@@ -472,7 +487,11 @@ function init() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else onShow(); });
   addEventListener('online', () => { if (S.room) { if (stopWatch) flush(); else startSync(); } });
   render();
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !window.__rl) { window.__rl = 1; location.reload(); } });
+    addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
   setTimeout(() => { startSync(); welcome(); }, 350);
 }
 init();
