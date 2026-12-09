@@ -1,0 +1,479 @@
+'use strict';
+/* 共通カレンダー — localStorage先読み(高速起動) + Firestore同期(共有) */
+(function () {
+const $ = s => document.querySelector(s);
+const pad = n => String(n).padStart(2, '0');
+const fmt = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const P = s => new Date(s + 'T00:00');
+const addD = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const dur = e => Math.max(0, Math.round((P(e.ed || e.d) - P(e.d)) / 864e5));
+const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const link = s => esc(s).replace(/https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<])+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+const colr = v => /^#[0-9a-f]{3,8}$/i.test(v || '') ? v : '#8e8e93';
+const KEY = 'kyotsu-cal-v1', MAXL = 4, WD = '日月火水木金土';
+const SW = ['#0a84ff', '#30b050', '#ff9f0a', '#ff3b30', '#bf5af2', '#ff2d92', '#8e8e93', '#5ac8fa'], TW = ['#ffffff', '#000000'];
+const CN = { cals: 'cals', ev: 'events', posts: 'posts' };
+let today = new Date();
+
+/* ===== 状態（localStorageから即読み込み） ===== */
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
+S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, dp: true, uid: '', name: '', asked: false,
+  room: '', members: {}, cals: [], ev: [], posts: [], outbox: [] }, S || {});
+if (!S.uid) S.uid = rid();
+if (!S.sel) S.sel = fmt(today);
+if (!S.cals.length && !S.room) S.cals.push({ id: rid(), name: '予定', color: '#0a84ff', tc: '#ffffff', owner: S.uid, perm: 'view' });
+let st = 0;
+const saveNow = () => { clearTimeout(st); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const save = () => { clearTimeout(st); st = setTimeout(saveNow, 200); };
+let ym = [today.getFullYear(), today.getMonth()];
+let VA = -3, VB = 8, VT = null, LT = {}, VEc = null, lastTab = '', cstate = 'idle', cerr = '';
+const vr = () => { VA = -3; VB = 8; VT = null; };
+
+const nm = u => u === S.uid ? (S.name || '自分') : ((S.members[u] && S.members[u].name) || '相手');
+const cal = id => S.cals.find(c => c.id === id);
+const editable = () => S.cals.filter(c => c.owner === S.uid || c.perm === 'edit');
+const vis = e => { const c = cal(e.cal); return !!c && /^\d{4}-\d\d-\d\d$/.test(e.d || '') && (c.owner === S.uid || c.perm !== 'hide'); };
+const VE = () => VEc || (VEc = S.ev.filter(vis));
+
+/* ===== 祝日・六曜 ===== */
+const HC = {};
+function hol(y) {
+  if (HC[y]) return HC[y];
+  const h = {}, add = (m, d, n) => { h[y + '-' + pad(m) + '-' + pad(d)] = n; };
+  const nth = (m, n, w) => 1 + (w - new Date(y, m - 1, 1).getDay() + 7) % 7 + (n - 1) * 7;
+  add(1, 1, '元日'); add(1, nth(1, 2, 1), '成人の日'); add(2, 11, '建国記念の日'); if (y >= 2020) add(2, 23, '天皇誕生日');
+  const k = Math.floor((y - 1980) / 4), ve = Math.floor(20.8431 + .242194 * (y - 1980) - k), au = Math.floor(23.2488 + .242194 * (y - 1980) - k);
+  add(3, ve, '春分の日'); add(4, 29, '昭和の日'); add(5, 3, '憲法記念日'); add(5, 4, 'みどりの日'); add(5, 5, 'こどもの日');
+  add(7, nth(7, 3, 1), '海の日'); add(8, 11, '山の日'); add(9, nth(9, 3, 1), '敬老の日'); add(9, au, '秋分の日');
+  add(10, nth(10, 2, 1), 'スポーツの日'); add(11, 3, '文化の日'); add(11, 23, '勤労感謝の日');
+  Object.keys(h).forEach(s => { if (P(s).getDay() === 0) { let n = addD(P(s), 1); while (h[fmt(n)]) n = addD(n, 1); h[fmt(n)] = '振替休日'; } });
+  for (let d = new Date(y, 0, 2); d.getFullYear() === y; d = addD(d, 1)) {
+    const s = fmt(d);
+    if (!h[s] && d.getDay() !== 0 && h[fmt(addD(d, -1))] && h[fmt(addD(d, 1))]) h[s] = '国民の休日';
+  }
+  return HC[y] = h;
+}
+const LF = (() => { try { return new Intl.DateTimeFormat('en-u-ca-chinese', { month: 'numeric', day: 'numeric', timeZone: 'Asia/Tokyo' }); } catch (e) { return null; } })();
+const RN = ['大安', '赤口', '先勝', '友引', '先負', '仏滅'], RC = {};
+function rokuyo(d) {
+  if (!LF) return '';
+  const k = fmt(d);
+  if (RC[k] !== undefined) return RC[k];
+  let r = '';
+  try {
+    const p = LF.formatToParts(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12));
+    const m = parseInt(p.find(x => x.type === 'month').value, 10), dd = parseInt(p.find(x => x.type === 'day').value, 10);
+    if (m && dd) r = RN[(m + dd) % 6];
+  } catch (e) {}
+  return RC[k] = r;
+}
+
+/* ===== Firestore（必要になってから読み込む＝起動を遅くしない） ===== */
+const Cloud = window.__FAKE_CLOUD || {
+  fs: null, db: null, _p: null,
+  configured() { const c = window.FIREBASE_CONFIG; return !!(c && c.apiKey && c.projectId && !/YOUR_/.test(c.apiKey + c.projectId)); },
+  init() { return this._p || (this._p = this._init().catch(e => { this._p = null; throw e; })); },
+  async _init() {
+    if (!this.configured()) return false;
+    const B = 'https://www.gstatic.com/firebasejs/10.14.1/';
+    const [app, fs] = await Promise.all([import(B + 'firebase-app.js'), import(B + 'firebase-firestore.js')]);
+    this.fs = fs;
+    this.db = fs.initializeFirestore(app.initializeApp(window.FIREBASE_CONFIG), { ignoreUndefinedProperties: true, experimentalAutoDetectLongPolling: true });
+    return true;
+  },
+  ref(room, coll, id) { return this.fs.doc(this.db, 'rooms', room, coll, id); },
+  async getMeta(room) { const s = await this.fs.getDocFromServer(this.ref(room, 'meta', 'main')); return s.exists() ? s.data() : null; },
+  async createMeta(room, data) { await this.fs.setDoc(this.ref(room, 'meta', 'main'), data); },
+  watch(room, h) {
+    const f = this.fs, un = [];
+    Object.keys(CN).forEach(k => un.push(f.onSnapshot(f.collection(this.db, 'rooms', room, CN[k]), s => {
+      if (s.metadata.fromCache) { h.state('off'); return; }
+      h.col(k, s.docs.map(d => Object.assign({}, d.data(), { id: d.id })));
+      h.state('ok');
+    }, e => h.err(e))));
+    un.push(f.onSnapshot(this.ref(room, 'meta', 'main'), s => { if (s.metadata.fromCache) return; h.meta(s.exists() ? s.data() : {}); }, e => h.err(e)));
+    return () => un.forEach(u => u());
+  },
+  async write(room, o, S) {
+    const f = this.fs;
+    if (o.op === 'meta') {
+      const d = {};
+      if (o.data.title) d.title = S.title;
+      if (o.data.name) d.members = { [S.uid]: { name: S.name || '' } };
+      await f.setDoc(this.ref(room, 'meta', 'main'), d, { merge: true });
+    } else if (o.op === 'del') await f.deleteDoc(this.ref(room, CN[o.col], o.id));
+    else await f.setDoc(this.ref(room, CN[o.col], o.id), o.data);
+  }
+};
+
+/* ===== 同期エンジン：まず端末に保存 → outbox(未送信キュー)に積む → 通信できたら送る ===== */
+let flushing = false, retryT = 0, stopWatch = null;
+function queue(op, col, id, data) {
+  if (!S.room) return;
+  if (op === 'meta') {
+    const ex = S.outbox.find(o => o.op === 'meta');
+    if (ex) { Object.assign(ex.data, data); saveNow(); flush(); return; }
+    S.outbox.push({ op, col: 'meta', id: 'main', data: Object.assign({}, data) });
+  } else {
+    S.outbox = S.outbox.filter(o => !(o.col === col && o.id === id));
+    S.outbox.push({ op, col, id, data: data ? JSON.parse(JSON.stringify(data)) : null });
+  }
+  saveNow(); setSt(); flush();
+}
+function upsert(col, obj) {
+  const i = S[col].findIndex(x => x.id === obj.id);
+  if (i < 0) S[col].push(obj); else S[col][i] = obj;
+  if (col === 'ev') VEc = null;
+  queue('set', col, obj.id, obj); save();
+}
+function remove(col, id) {
+  S[col] = S[col].filter(x => x.id !== id);
+  if (col === 'ev') VEc = null;
+  queue('del', col, id); save();
+}
+async function flush() {
+  if (flushing || !S.room || !Cloud.configured()) return;
+  flushing = true;
+  try {
+    if (!(await Cloud.init())) { flushing = false; return; }
+    while (S.outbox.length && S.room) {
+      const o = S.outbox[0];
+      await Cloud.write(S.room, o, S);
+      S.outbox = S.outbox.filter(x => x !== o);
+      saveNow();
+    }
+    if (cstate !== 'off') cstate = 'ok';
+  } catch (e) { cstate = 'err'; cerr = e && (e.code || e.message) || ''; clearTimeout(retryT); retryT = setTimeout(flush, 15000); }
+  flushing = false; setSt();
+}
+function setSt() {
+  const el = $('#st');
+  if (!S.room) { el.textContent = ''; el.title = ''; return; }
+  el.textContent = cstate === 'err' ? '⚠️' : cstate === 'off' ? '📴' : S.outbox.length ? '⏳' : '☁️';
+  el.title = cstate === 'err' ? '同期エラー: ' + cerr : cstate === 'off' ? 'オフライン（復帰後に自動で同期）' : S.outbox.length ? '送信待ち ' + S.outbox.length + '件' : '同期済み';
+}
+function applyCol(k, docs) {
+  const pend = new Set(S.outbox.filter(o => o.col === k).map(o => o.id));
+  S[k] = docs.filter(d => d && d.id && !pend.has(d.id)).concat(S[k].filter(x => pend.has(x.id)));
+  VEc = null; save(); softRender();
+}
+function applyMeta(d) {
+  S.members = d.members || {};
+  const me = S.members[S.uid];
+  if (me && me.name && !S.name) S.name = me.name;
+  if (d.title && d.title !== S.title && !S.outbox.some(o => o.op === 'meta' && o.data.title)) { S.title = d.title; $('#ttl').value = S.title; }
+  save(); softRender();
+}
+async function startSync() {
+  if (!S.room || !Cloud.configured() || stopWatch) return;
+  try { if (!(await Cloud.init())) return; } catch (e) { cstate = 'off'; setSt(); return; }
+  if (!S.room || stopWatch) return;
+  stopWatch = Cloud.watch(S.room, { col: applyCol, meta: applyMeta, state: s => { cstate = s; setSt(); }, err: e => { cstate = 'err'; cerr = e && (e.code || e.message) || ''; setSt(); } });
+  flush();
+}
+function stopSync() { if (stopWatch) stopWatch(); stopWatch = null; }
+let rt = 0;
+function softRender() {
+  clearTimeout(rt);
+  rt = setTimeout(() => {
+    if (S.tab === 'list' && $('#bl')) { $('#bl').innerHTML = postsHtml(); return; }
+    const a = document.activeElement;
+    if (S.tab === 'set' && a && (a.tagName === 'INPUT' || a.tagName === 'SELECT')) return;
+    render();
+  }, 120);
+}
+
+/* ===== カレンダー描画 ===== */
+function starts(e, ds) {
+  if (e.d === ds) return true;
+  if (ds < e.d || e.rep === 'none') return false;
+  const a = P(e.d), b = P(ds);
+  return e.rep === 'daily' || (e.rep === 'weekly' && a.getDay() === b.getDay()) || (e.rep === 'monthly' && a.getDate() === b.getDate()) ||
+    (e.rep === 'yearly' && a.getDate() === b.getDate() && a.getMonth() === b.getMonth());
+}
+function kOf(e, ds) { const dr = dur(e); for (let k = 0; k <= dr; k++) if (starts(e, fmt(addD(P(ds), -k)))) return k; return -1; }
+function chip(g) {
+  const e = g.e, c = cal(e.cal), m = c.owner === S.uid, col = colr(c.color);
+  return `<div class="chip ${m ? 'mine' : 'other'}${g.cl ? ' cl' : ''}${g.cr ? ' cr' : ''}" style="grid-column:${g.s + 1}/${g.t + 2};grid-row:${g.l + 2};background:${col};border-color:${col};color:${m ? colr(c.tc || '#ffffff') : col}">${esc(e.t)}</div>`;
+}
+function week(ws, m) {
+  const days = [0, 1, 2, 3, 4, 5, 6].map(i => addD(ws, i)), segs = [];
+  VE().forEach(e => { const dr = dur(e); for (let k = -dr; k < 7; k++) if (starts(e, fmt(addD(ws, k)))) segs.push({ e, s: Math.max(k, 0), t: Math.min(k + dr, 6), cl: k < 0, cr: k + dr > 6 }); });
+  segs.sort((a, b) => a.s - b.s || (b.t - b.s) - (a.t - a.s) || (a.e.s || '').localeCompare(b.e.s || ''));
+  const end = [], hid = [0, 0, 0, 0, 0, 0, 0];
+  segs.forEach(g => { let i = end.findIndex(x => x < g.s); if (i < 0) i = end.length; end[i] = g.t; g.l = i; if (i >= MAXL) for (let d = g.s; d <= g.t; d++) hid[d]++; });
+  const td = fmt(today);
+  return `<div class="wk"><div class="bg">${days.map(d => `<div class="bgc ${d.getMonth() !== m ? 'o' : ''} ${fmt(d) === S.sel ? 'sel' : ''}" data-d="${fmt(d)}"></div>`).join('')}</div>` +
+    days.map((d, i) => {
+      const ds = fmt(d), h = hol(d.getFullYear())[ds], r = S.rk !== false ? rokuyo(d) : '';
+      return `<div class="n ${d.getMonth() !== m ? 'o' : ''} ${ds === td ? 'today' : ''} ${d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''} ${h ? 'hol' : ''}" style="grid-column:${i + 1}"><div class="nr"><span>${d.getDate()}</span><small>${r}</small></div>${h ? `<small class="hn">${h}</small>` : ''}</div>`;
+    }).join('') +
+    segs.filter(g => g.l < MAXL).map(chip).join('') +
+    hid.map((n, i) => n ? `<div class="more" style="grid-column:${i + 1};grid-row:${MAXL + 2}">+${n}</div>` : '').join('') + '</div>';
+}
+function month(y, m) {
+  const f = new Date(y, m, 1), nw = Math.ceil((f.getDay() + new Date(y, m + 1, 0).getDate()) / 7);
+  let h = `<div class="mh"><span>${y}年${m + 1}月</span></div><div class="dow">${[...WD].map(x => `<div>${x}</div>`).join('')}</div>`;
+  for (let w = 0; w < nw; w++) h += week(new Date(y, m, 1 - f.getDay() + w * 7), m);
+  return h;
+}
+function drawPanel() {
+  const dp = $('#dp');
+  if (S.tab !== 'cal') { dp.style.display = 'none'; return; }
+  dp.style.display = '';
+  const d = P(S.sel), open = S.dp !== false;
+  const es = VE().map(e => ({ e, k: kOf(e, S.sel) })).filter(x => x.k >= 0).sort((a, b) => (a.e.s || '').localeCompare(b.e.s || ''));
+  dp.innerHTML = `<div class="dph"><span>${d.getMonth() + 1}月${d.getDate()}日 (${WD[d.getDay()]}) ${esc(hol(d.getFullYear())[S.sel] || '')} ${S.rk !== false ? rokuyo(d) : ''} · ${es.length}件</span><button id="dt" aria-label="開閉">${open ? '⌄' : '⌃'}</button></div>` +
+    (open ? (es.map(({ e, k }) => {
+      const c = cal(e.cal), dr = dur(e), a = k === 0 ? e.s : '', b = k === dr ? e.e : '';
+      const tm = ((k > 0 && k < dr) || (!a && !b)) ? '終日' : (a && b ? `${esc(a)}<br>｜<br>${esc(b)}` : a ? `${esc(a)}<br>～` : `～<br>${esc(b)}`);
+      return `<div class="di" data-i="${esc(e.id)}"><i class="bar" style="background:${colr(c.color)}"></i><span class="tm">${tm}</span><b>${esc(e.t)}</b></div>`;
+    }).join('') || '<div class="di sub">予定はありません（ダブルタップで追加）</div>') : '');
+  $('#dt').onclick = () => { S.dp = !open; save(); drawPanel(); };
+  dp.querySelectorAll('.di[data-i]').forEach(x => x.onclick = () => edit(x.dataset.i));
+}
+function selDay(ds) {
+  S.sel = ds; document.querySelectorAll('#main .bgc').forEach(b => b.classList.toggle('sel', b.dataset.d === ds)); save(); drawPanel();
+}
+function gotoDate(ds) { const d = P(ds); ym = [d.getFullYear(), d.getMonth()]; S.sel = ds; S.tab = 'cal'; vr(); cl(); render(); }
+function go(n) { let [y, m] = ym; m += n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ym = [y, m]; render(); }
+
+function calView(M) {
+  const [y, m] = ym, h = S.mode === 'h';
+  const bar = `<div class="mh stk">${h ? '<button id="pv" aria-label="前の月">◀</button>' : ''}<button id="tdy">今日</button>${h ? '<button id="nx" aria-label="次の月">▶</button>' : ''}</div>`;
+  const mk = i => { const d = new Date(y, m + i, 1); return `<div data-o="${i}">${month(d.getFullYear(), d.getMonth())}</div>`; };
+  if (h) {
+    const p = k => { const d = new Date(y, m + k, 1); return `<div style="width:33.3333%;flex:none">${month(d.getFullYear(), d.getMonth())}</div>`; };
+    M.innerHTML = bar + `<div id="vp" style="overflow:hidden;touch-action:pan-y"><div id="trk" style="display:flex;width:300%;transform:translateX(-33.3333%);will-change:transform">${p(-1)}${p(0)}${p(1)}</div></div>`;
+    const vp = $('#vp'), trk = $('#trk'); let x0 = 0, y0 = 0, dx = 0, md = 0, t0 = 0;
+    const to = (pct, dir) => { trk.dataset.b = 1; trk.style.transition = 'transform .28s cubic-bezier(.25,.8,.25,1)'; trk.style.transform = `translateX(${pct}%)`; setTimeout(() => { if (dir) go(dir); else { trk.dataset.b = ''; trk.style.transition = 'none'; } }, 290); };
+    vp.ontouchstart = e => { if (trk.dataset.b) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; md = 0; t0 = Date.now(); trk.style.transition = 'none'; };
+    vp.ontouchmove = e => { if (trk.dataset.b) return; const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0; if (!md) { if (Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my)) md = 1; else if (Math.abs(my) > 8) md = 2; } if (md === 1) { dx = mx; trk.style.transform = `translateX(calc(-33.3333% + ${dx}px))`; } };
+    vp.ontouchend = vp.ontouchcancel = () => { if (md !== 1 || trk.dataset.b) return; const v = Math.abs(dx) / Math.max(1, Date.now() - t0); if (Math.abs(dx) > vp.clientWidth * .25 || (v > .4 && Math.abs(dx) > 30)) to(dx < 0 ? -66.6667 : 0, dx < 0 ? 1 : -1); else to(-33.3333, 0); };
+    const slide = d => { if (!trk.dataset.b) to(d > 0 ? -66.6667 : 0, d); };
+    $('#pv').onclick = () => slide(-1); $('#nx').onclick = () => slide(1);
+  } else {
+    M.innerHTML = bar + '<div id="vt">' + Array.from({ length: VB - VA + 1 }, (_, i) => mk(VA + i)).join('') + '</div>';
+    if (VT === null) { const el = M.querySelector('[data-o="0"]'); M.scrollTop = el.getBoundingClientRect().top - M.getBoundingClientRect().top + M.scrollTop - 30; } else M.scrollTop = VT;
+    let busy = 0;
+    M.onscroll = () => {
+      VT = M.scrollTop; if (busy) return; const vt = $('#vt');
+      if (M.scrollTop < 400) { busy = 1; const hh = M.scrollHeight; let s = ''; for (let i = 1; i <= 3; i++) s = mk(VA - i) + s; vt.insertAdjacentHTML('afterbegin', s); VA -= 3; M.scrollTop += M.scrollHeight - hh; VT = M.scrollTop; busy = 0; }
+      else if (M.scrollHeight - M.scrollTop - M.clientHeight < 400) { busy = 1; let s = ''; for (let i = 1; i <= 3; i++) s += mk(VB + i); vt.insertAdjacentHTML('beforeend', s); VB += 3; busy = 0; }
+    };
+  }
+  $('#tdy').onclick = () => { ym = [today.getFullYear(), today.getMonth()]; S.sel = fmt(today); vr(); render(); };
+  M.onclick = e => {
+    const w = e.target.closest('.wk'); if (!w) return;
+    const x = e.clientX, b = [...w.querySelectorAll('.bgc')].find(b => { const r = b.getBoundingClientRect(); return x >= r.left && x < r.right; });
+    if (!b) return;
+    const ds = b.dataset.d, n = Date.now();
+    if (LT.d === ds && n - LT.t < 350) { LT = {}; edit(null, ds); } else { LT = { d: ds, t: n }; selDay(ds); }
+  };
+}
+
+/* ===== 掲示板 ===== */
+const postsHtml = () => [...S.posts].sort((a, b) => (b.ts || 0) - (a.ts || 0)).map(p => {
+  const me = p.by === S.uid, n = nm(p.by), dt = new Date(Number(p.ts) || 0);
+  return `<div class="pm${me ? ' me' : ''}"><div class="av">${esc(n.slice(0, 1))}</div><div class="pb"><div class="pn">${esc(n)}</div><div class="bub">${link(p.txt).replace(/\n/g, '<br>')}</div><div class="pd">${dt.getMonth() + 1}月${dt.getDate()}日 ${pad(dt.getHours())}:${pad(dt.getMinutes())}${me ? `<span class="dl" data-del="${esc(p.id)}">削除</span>` : ''}</div></div></div>`;
+}).join('') || '<div class="item sub">まだメモがありません。下の入力欄から書いてみましょう</div>';
+function boardView(M) {
+  M.innerHTML = `<div id="bl">${postsHtml()}</div><div class="cmp"><textarea id="bt" rows="1" placeholder="メモ・リマインドを書く"></textarea><button id="bs">送信</button></div>`;
+  const bt = $('#bt');
+  bt.oninput = () => { bt.style.height = 'auto'; bt.style.height = Math.min(bt.scrollHeight, 120) + 'px'; };
+  $('#bs').onclick = () => { const t = bt.value.trim(); if (!t) return; upsert('posts', { id: rid(), by: S.uid, txt: t, ts: Date.now() }); bt.value = ''; bt.style.height = 'auto'; $('#bl').innerHTML = postsHtml(); };
+  $('#bl').onclick = e => {
+    const x = e.target.closest('[data-del]'); if (!x) return;
+    if (x.dataset.arm) { remove('posts', x.dataset.del); $('#bl').innerHTML = postsHtml(); } else { x.dataset.arm = 1; x.textContent = 'もう一度タップで削除'; }
+  };
+}
+
+/* ===== 設定 ===== */
+const fmtCode = c => (c.match(/.{1,4}/g) || []).join('-');
+function settingsView(M) {
+  const own = S.cals.filter(c => c.owner === S.uid), others = S.cals.filter(c => c.owner !== S.uid && c.perm !== 'hide');
+  const cfg = Cloud.configured();
+  const share = S.room
+    ? `<div class="item"><div class="sub">共有コード（パートナーに送ってください）</div><div class="code">${esc(fmtCode(S.room))}</div><div class="two"><button id="cc">コピー</button><button id="cs">送る</button></div><div class="sub" style="margin-top:6px">メンバー: ${esc(Object.keys(S.members).map(nm).join('、') || '—')}</div></div><div class="item"><button id="lv" style="color:#ff3b30">共有をやめる</button></div>`
+    : `<div class="item"><button class="btn" id="rc">新しいルームを作って共有する</button><button class="btn" id="rj">共有コードで参加する</button><div class="sub">${cfg ? 'パートナーと予定・掲示板を同期します' : '⚠️ firebase-config.js が未設定のため、共有は使えません（READMEを参照）'}</div></div>`;
+  M.innerHTML = `<div class="sec">名前（掲示板に表示されます）</div><div class="row" style="padding:10px 12px"><span>自分の名前</span><input id="nm" value="${esc(S.name)}" maxlength="12" placeholder="未設定"></div>` +
+    `<div class="sec">共有</div>${share}` +
+    `<div class="sec" style="display:flex;justify-content:space-between;align-items:center">分類（タップで編集）<button id="ca">＋追加</button></div>` +
+    own.map(c => `<div class="row" style="padding:10px 12px"><span data-ce="${esc(c.id)}" style="flex:1"><span class="tag" style="background:${colr(c.color)};color:${colr(c.tc || '#ffffff')}">${esc(c.name)}</span> ✎</span><select data-c="${esc(c.id)}">${[['hide', '相手に非表示'], ['view', '閲覧のみ'], ['edit', '閲覧＆編集可']].map(o => `<option value="${o[0]}" ${c.perm === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`).join('') +
+    (others.length ? `<div class="sec">相手の分類</div>` + others.map(c => `<div class="row" style="padding:10px 12px"><span class="tag" style="border:1.5px solid ${colr(c.color)};color:${colr(c.color)}">${esc(c.name)}</span><span class="sub">${esc(nm(c.owner))} · ${c.perm === 'edit' ? '編集できます' : '閲覧のみ'}</span></div>`).join('') : '') +
+    `<div class="sec">表示</div><div class="row" style="padding:10px 12px"><span>六曜を表示</span><input type="checkbox" id="rk" ${S.rk !== false ? 'checked' : ''}></div><div class="row" style="padding:10px 12px"><span>ページ拡大</span><span><button id="zm">−</button> ${Math.round(S.zoom * 100)}% <button id="zp">＋</button></span></div>` +
+    `<div class="sec">データ</div><div class="item sub">予定はこの端末に保存され、共有中はFirebaseにも自動でバックアップされます。${S.outbox.length ? '<br>送信待ち: ' + S.outbox.length + '件' : ''}</div>`;
+  M.querySelectorAll('select[data-c]').forEach(s => s.onchange = () => { const c = cal(s.dataset.c); c.perm = s.value; upsert('cals', c); });
+  M.querySelectorAll('[data-ce]').forEach(x => x.onclick = () => catEdit(x.dataset.ce)); $('#ca').onclick = () => catEdit();
+  $('#nm').onchange = e => { S.name = e.target.value.trim(); save(); queue('meta', 'main', { name: true }); };
+  $('#rk').onchange = e => { S.rk = e.target.checked; save(); };
+  $('#zp').onclick = () => { S.zoom = Math.min(1.6, +(S.zoom + .1).toFixed(1)); save(); render(); };
+  $('#zm').onclick = () => { S.zoom = Math.max(.7, +(S.zoom - .1).toFixed(1)); save(); render(); };
+  if (S.room) {
+    const code = S.room, msg = `共通カレンダーの共有コード:\n${fmtCode(code)}`;
+    const copy = b => { (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject()).catch(() => {}).then(() => { b.textContent = 'コピーしました'; }); };
+    $('#cc').onclick = e => copy(e.target);
+    $('#cs').onclick = e => { if (navigator.share) navigator.share({ text: msg }).catch(() => {}); else copy(e.target); };
+    $('#lv').onclick = e => {
+      const b = e.target; if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = '相手の予定・メモがこの端末から消えます。もう一度タップで確定'; return; }
+      stopSync(); S.room = ''; S.members = {}; S.outbox = []; cstate = 'idle';
+      S.cals = S.cals.filter(c => c.owner === S.uid); S.ev = S.ev.filter(e => cal(e.cal)); S.posts = S.posts.filter(p => p.by === S.uid); VEc = null; saveNow(); render();
+    };
+  } else { $('#rc').onclick = createRoom; $('#rj').onclick = joinDialog; }
+}
+const sheet = html => { $('#pn').innerHTML = html; $('#sh').classList.add('show'); };
+const cl = () => $('#sh').classList.remove('show');
+const newCode = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = new Uint8Array(20); crypto.getRandomValues(r); return [...r].map(x => a[x % a.length]).join(''); };
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), ms))]);
+const errText = e => !e ? '' : e.message === 'timeout' ? '接続できませんでした。通信状況を確認してください。' : /permission/i.test(e.code || e.message) ? '権限エラーです。Firestoreのルール（firestore.rules）を設定したか確認してください。' : '接続エラー: ' + (e.code || e.message);
+function uploadAll() {
+  S.cals.forEach(c => queue('set', 'cals', c.id, c)); S.ev.forEach(e => queue('set', 'ev', e.id, e)); S.posts.forEach(p => queue('set', 'posts', p.id, p));
+}
+async function createRoom() {
+  const b = $('#rc'); b.textContent = '作成中…';
+  try {
+    if (!(await Cloud.init())) throw new Error('config');
+    const code = newCode();
+    await withTimeout(Cloud.createMeta(code, { title: S.title, created: Date.now(), members: { [S.uid]: { name: S.name || '' } } }), 8000);
+    S.room = code; S.members = { [S.uid]: { name: S.name || '' } }; cstate = 'idle'; uploadAll(); saveNow(); startSync(); render();
+  } catch (e) { b.textContent = '新しいルームを作って共有する'; b.insertAdjacentHTML('afterend', `<div class="err">${esc(e.message === 'config' ? 'firebase-config.js が未設定です' : errText(e))}</div>`); }
+}
+function joinDialog() {
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>共有コードで参加</b><span></span></div><input class="w" id="jc" placeholder="共有コードを貼り付け" autocapitalize="off" autocomplete="off"><button class="btn" id="jg">確認する</button><div id="jm"></div>`);
+  $('#x').onclick = cl;
+  $('#jg').onclick = async () => {
+    const code = $('#jc').value.toLowerCase().replace(/[^a-z0-9]/g, ''), jm = $('#jm');
+    if (code.length < 16) { jm.innerHTML = '<div class="err">コードが短すぎます</div>'; return; }
+    jm.innerHTML = '<div class="sub">確認中…</div>';
+    try {
+      if (!(await Cloud.init())) throw new Error('config');
+      const meta = await withTimeout(Cloud.getMeta(code), 8000);
+      if (!meta) { jm.innerHTML = '<div class="err">このコードのルームが見つかりません</div>'; return; }
+      const mem = meta.members || {}, others = Object.keys(mem).filter(u => u !== S.uid);
+      if (mem[S.uid]) return doJoin(code, meta, S.uid);
+      jm.innerHTML = `<div class="sub" style="padding:8px 0">参加者: ${esc(others.map(u => mem[u].name || '（名前なし）').join('、') || 'なし')}</div><button class="btn" id="jn">新しい参加者として参加する</button>` +
+        (others.length ? `<div class="sub" style="padding-top:8px">以前このルームに参加していた方（端末の変更・データ消去など）:</div>` + others.map(u => `<button class="btn" data-u="${esc(u)}">「${esc(mem[u].name || '名前なし')}」として再接続する</button>`).join('') : '');
+      $('#jn').onclick = () => doJoin(code, meta, S.uid);
+      jm.querySelectorAll('[data-u]').forEach(x => x.onclick = () => doJoin(code, meta, x.dataset.u));
+    } catch (e) { jm.innerHTML = `<div class="err">${esc(e.message === 'config' ? 'firebase-config.js が未設定です' : errText(e))}</div>`; }
+  };
+}
+function doJoin(code, meta, uid) {
+  if (uid !== S.uid) {
+    const old = S.uid; S.uid = uid;
+    S.cals.forEach(c => { if (c.owner === old) c.owner = uid; }); S.ev.forEach(e => { if (e.by === old) e.by = uid; }); S.posts.forEach(p => { if (p.by === old) p.by = uid; });
+    const m = (meta.members || {})[uid]; if (m && m.name) S.name = m.name;
+  }
+  S.room = code; S.members = meta.members || {}; cstate = 'idle';
+  if (meta.title) S.title = meta.title;
+  uploadAll(); queue('meta', 'main', { name: true }); saveNow(); startSync(); cl(); render();
+}
+
+/* ===== 予定・分類の編集 ===== */
+function edit(id, d) {
+  const opts = editable(); let e;
+  if (id) e = S.ev.find(x => x.id === id);
+  else {
+    const c0 = S.cals.find(c => c.owner === S.uid) || opts[0];
+    if (!c0) { sheet('<p>編集できる分類がありません。設定で分類を追加してください。</p><button id="x">閉じる</button>'); $('#x').onclick = cl; return; }
+    const t = d || fmt(today); e = { id: rid(), t: '', d: t, ed: t, s: '09:00', e: '10:00', cal: c0.id, rep: 'none', memo: '', by: S.uid, isNew: 1 };
+  }
+  if (!e) return;
+  const c = cal(e.cal) || opts[0], ro = !(c.owner === S.uid || c.perm === 'edit'), dis = ro ? 'disabled' : '', list = ro ? [c] : opts;
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${e.isNew ? '予定を追加' : ro ? '予定（閲覧のみ）' : '予定を編集'}</b><button id="ok" ${dis}>保存</button></div>
+<input class="w" id="f-t" placeholder="タイトル" value="${esc(e.t)}" ${dis}>
+<div class="row"><span>開始</span><span class="two"><input type="date" id="f-d" value="${esc(e.d)}" ${dis}><input type="time" step="300" id="f-s" value="${esc(e.s)}" ${dis}></span></div>
+<div class="row"><span>終了</span><span class="two"><input type="date" id="f-ed" value="${esc(e.ed || e.d)}" ${dis}><input type="time" step="300" id="f-e" value="${esc(e.e)}" ${dis}></span></div>
+<div class="row"><span>繰り返し</span><select id="f-r" ${dis}>${[['none', 'なし'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']].map(o => `<option value="${o[0]}" ${e.rep === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
+<div class="row"><span>分類</span><select id="f-c" ${dis}>${list.map(x => `<option value="${esc(x.id)}" ${e.cal === x.id ? 'selected' : ''}>${esc(x.name)}${x.owner !== S.uid ? '（共有）' : ''}</option>`).join('')}</select></div>
+<textarea id="f-m" rows="3" placeholder="メモ・URL" ${dis}>${esc(e.memo)}</textarea><div style="padding:6px 0;font-size:13px">${link(e.memo)}</div>
+${!e.isNew && e.by ? `<div class="sub">作成: ${esc(nm(e.by))}</div>` : ''}${!e.isNew && !ro ? '<button id="dl" style="color:#ff3b30">削除</button>' : ''}`);
+  $('#x').onclick = cl;
+  $('#f-d').onchange = () => { if ($('#f-ed').value < $('#f-d').value) $('#f-ed').value = $('#f-d').value; };
+  $('#ok').onclick = () => {
+    const t = $('#f-t').value.trim(); if (!t) return;
+    let dd = $('#f-d').value, ed = $('#f-ed').value || dd, s = $('#f-s').value, en = $('#f-e').value;
+    if (!dd) return; if (ed < dd) ed = dd; if (ed === dd && s && en && en < s) en = s;
+    const o = Object.assign({}, e, { t, d: dd, ed, s, e: en, rep: $('#f-r').value, cal: $('#f-c').value, memo: $('#f-m').value }); delete o.isNew;
+    upsert('ev', o); cl(); render();
+  };
+  if ($('#dl')) $('#dl').onclick = () => { remove('ev', e.id); cl(); render(); };
+}
+function catEdit(id) {
+  const c0 = id ? cal(id) : null, c = c0 ? Object.assign({}, c0) : { id: rid(), name: '', color: '#0a84ff', tc: '#ffffff', owner: S.uid, perm: 'view', isNew: 1 };
+  let col = colr(c.color), tc = colr(c.tc || '#ffffff'); const used = S.ev.filter(e => e.cal === c.id).length;
+  const sw = (p, l) => `<div class="sw" id="${p}">${l.map(x => `<i data-c="${x}" style="background:${x}"></i>`).join('')}<input type="color"></div>`;
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${c.isNew ? '分類を追加' : '分類を編集'}</b><button id="ok">保存</button></div>
+<input class="w" id="k-n" placeholder="名称" value="${esc(c.name)}" maxlength="20">
+<div class="sec" style="padding:10px 0 0">色</div>${sw('k-c', SW)}<div class="sec" style="padding:0">文字の色</div>${sw('k-t', TW)}<div id="k-p" style="padding:8px 0"></div>
+${c.isNew ? '' : used ? '<div class="sub">予定で使用中のため削除できません</div>' : '<button id="dl" style="color:#ff3b30">削除</button>'}`);
+  const up = () => {
+    document.querySelectorAll('#k-c i').forEach(i => i.classList.toggle('on', i.dataset.c === col)); document.querySelectorAll('#k-t i').forEach(i => i.classList.toggle('on', i.dataset.c === tc));
+    $('#k-c input').value = col; $('#k-t input').value = tc; const n = esc($('#k-n').value || '名称');
+    $('#k-p').innerHTML = `<div class="sub">見え方（自分／相手）</div><div class="chip mine pv" style="background:${col};border-color:${col};color:${tc}">${n}</div><div class="chip other pv" style="border-color:${col};color:${col}">${n}</div>`;
+  };
+  $('#k-c').onclick = e => { if (e.target.dataset.c) { col = e.target.dataset.c; up(); } }; $('#k-t').onclick = e => { if (e.target.dataset.c) { tc = e.target.dataset.c; up(); } };
+  $('#k-c input').oninput = e => { col = e.target.value; up(); }; $('#k-t input').oninput = e => { tc = e.target.value; up(); }; $('#k-n').oninput = up;
+  $('#x').onclick = cl;
+  $('#ok').onclick = () => { const n = $('#k-n').value.trim(); if (!n) return; const o = Object.assign({}, c, { name: n, color: col, tc }); delete o.isNew; upsert('cals', o); cl(); render(); };
+  if ($('#dl')) $('#dl').onclick = () => { remove('cals', c.id); cl(); render(); };
+  up();
+}
+function searchSheet() {
+  sheet(`<div class="row" style="border:0"><button id="x">閉じる</button><b>検索</b><span></span></div><input class="w" id="sq" placeholder="予定を検索" autocomplete="off"><div id="sr"></div>`);
+  $('#x').onclick = cl;
+  const L = q => {
+    const t = fmt(today), es = VE().filter(e => !q || ((e.t || '') + ' ' + (e.memo || '')).toLowerCase().includes(q.toLowerCase()));
+    const key = e => e.d + (e.s || '');
+    const list = es.filter(e => e.d >= t).sort((a, b) => key(a).localeCompare(key(b))).concat(es.filter(e => e.d < t).sort((a, b) => key(b).localeCompare(key(a)))).slice(0, 200);
+    $('#sr').innerHTML = list.map(e => `<div class="item" data-d="${esc(e.d)}"><span class="dot" style="background:${colr(cal(e.cal).color)}"></span><b>${esc(e.t)}</b><div class="sub">${esc(e.d)}${e.ed && e.ed !== e.d ? ' ～ ' + esc(e.ed) : ''} ${e.s ? esc(e.s) : '終日'}${e.rep !== 'none' ? ' 🔁' : ''}</div></div>`).join('') || '<div class="item sub">該当なし</div>';
+  };
+  L(''); $('#sq').oninput = e => L(e.target.value);
+  $('#sr').onclick = e => { const it = e.target.closest('.item[data-d]'); if (it) gotoDate(it.dataset.d); };
+}
+function welcome() {
+  if (S.name || S.asked) return; S.asked = true; save();
+  sheet(`<div class="row" style="border:0"><b>はじめまして</b><span></span></div><div class="sub" style="padding-bottom:8px">掲示板などに表示する名前を入力してください（あとで設定からも変更できます）</div><input class="w" id="wn" maxlength="12" placeholder="名前"><button class="btn" id="wk">決定</button><button class="btn sub" id="wl">あとで</button>`);
+  $('#wk').onclick = () => { S.name = $('#wn').value.trim(); saveNow(); queue('meta', 'main', { name: true }); cl(); if (S.tab === 'set') render(); };
+  $('#wl').onclick = cl;
+}
+
+/* ===== 全体 ===== */
+function render() {
+  VEc = null; drawPanel(); document.body.style.zoom = S.zoom;
+  const t = $('#ttl'); if (document.activeElement !== t) t.value = S.title;
+  const ic = S.tab === 'cal';
+  $('#sb').style.display = $('#md').style.display = ic ? '' : 'none';
+  $('#md').textContent = S.mode === 'h' ? '縦' : '横';
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === S.tab));
+  $('#fab').style.display = ic ? '' : 'none';
+  setSt();
+  const M = $('#main'); M.ontouchstart = M.ontouchend = M.onclick = M.onscroll = null;
+  M.style.display = S.tab === 'list' ? 'flex' : ''; M.style.flexDirection = 'column';
+  if (lastTab !== S.tab) { M.scrollTop = 0; lastTab = S.tab; }
+  if (ic) calView(M); else if (S.tab === 'list') boardView(M); else settingsView(M);
+  save();
+}
+function onShow() {
+  const n = new Date();
+  if (fmt(n) !== fmt(today)) { today = n; render(); }
+  if (S.room) { if (stopWatch) flush(); else startSync(); }
+}
+function init() {
+  $('#ttl').onchange = e => { S.title = e.target.value.trim() || '共通カレンダー'; e.target.value = S.title; save(); queue('meta', 'main', { title: true }); };
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; vr(); render(); });
+  $('#fab').onclick = () => edit(null, S.sel);
+  $('#sb').onclick = searchSheet;
+  $('#md').onclick = () => { S.mode = S.mode === 'h' ? 'v' : 'h'; vr(); render(); };
+  $('#sh').onclick = e => { if (e.target.id === 'sh') cl(); };
+  addEventListener('pagehide', saveNow);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else onShow(); });
+  addEventListener('online', () => { if (S.room) { if (stopWatch) flush(); else startSync(); } });
+  render();
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  setTimeout(() => { startSync(); welcome(); }, 350);
+}
+init();
+})();

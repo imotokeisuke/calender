@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>共通カレンダー</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="共通カレンダー">
+<meta name="theme-color" content="#0a84ff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <input id="ttl" aria-label="タイトル" maxlength="30">
+    <span id="st" class="st"></span>
+    <button class="pill" id="sb" aria-label="検索">🔍</button>
+    <button class="pill" id="md"></button>
+  </header>
+  <div class="main" id="main"></div>
+  <div id="dp"></div>
+  <button id="fab" aria-label="予定を追加">＋</button>
+  <nav>
+    <button data-t="cal" class="on"><span>📅</span>カレンダー</button>
+    <button data-t="list"><span>💬</span>掲示板</button>
+    <button data-t="set"><span>⚙️</span>設定</button>
+  </nav>
+</div>
+<div class="sheet" id="sh"><div class="panel" id="pn"></div></div>
+<script src="firebase-config.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

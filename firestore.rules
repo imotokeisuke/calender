@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 共有ルーム（rooms/{共有コード}/...）の中だけを読み書き可能にする。
+    // ルーム一覧の取得（/rooms の list）は許可しないので、共有コードを知らない人は中身にたどり着けない。
+    match /rooms/{roomId}/{coll}/{docId} {
+      allow read: if coll in ['meta', 'cals', 'events', 'posts'];
+      allow create, update: if coll in ['meta', 'cals', 'events', 'posts']
+                            && request.resource.data.keys().size() < 30;
+      allow delete: if coll in ['meta', 'cals', 'events', 'posts'];
+    }
+  }
+}
