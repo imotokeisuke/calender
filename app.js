@@ -19,7 +19,7 @@ let today = new Date();
 /* ===== 状態（localStorageから即読み込み） ===== */
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
-S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, dp: true, uid: '', name: '', asked: false,
+S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, ws: 0, dp: true, uid: '', name: '', asked: false,
   room: '', members: {}, cals: [], ev: [], posts: [], outbox: [] }, S || {});
 if (!S.uid) S.uid = rid();
 if (!S.sel) S.sel = fmt(today);
@@ -178,7 +178,7 @@ let rt = 0;
 function softRender() {
   clearTimeout(rt);
   rt = setTimeout(() => {
-    if (S.tab === 'list' && $('#bl')) { $('#bl').innerHTML = postsHtml(); return; }
+    if (S.tab === 'list' && $('#bl')) { drawBoard(); return; }
     const a = document.activeElement;
     if (S.tab === 'set' && a && (a.tagName === 'INPUT' || a.tagName === 'SELECT')) return;
     render();
@@ -195,7 +195,7 @@ function starts(e, ds) {
 }
 function kOf(e, ds) { const dr = dur(e); for (let k = 0; k <= dr; k++) if (starts(e, fmt(addD(P(ds), -k)))) return k; return -1; }
 function chip(g) {
-  const e = g.e, c = cal(e.cal), m = c.owner === S.uid, col = colr(c.color);
+  const e = g.e, c = cal(e.cal), m = c.owner === S.uid || e.fill === true, col = colr(c.color);
   return `<div class="chip ${m ? 'mine' : 'other'}${g.cl ? ' cl' : ''}${g.cr ? ' cr' : ''}" style="grid-column:${g.s + 1}/${g.t + 2};grid-row:${g.l + 2};background:${col};border-color:${col};color:${m ? colr(c.tc || '#ffffff') : col}">${esc(e.t)}</div>`;
 }
 function week(ws, m) {
@@ -214,9 +214,9 @@ function week(ws, m) {
     hid.map((n, i) => n ? `<div class="more" style="grid-column:${i + 1};grid-row:${MAXL + 2}">+${n}</div>` : '').join('') + '</div>';
 }
 function month(y, m) {
-  const f = new Date(y, m, 1), nw = Math.ceil((f.getDay() + new Date(y, m + 1, 0).getDate()) / 7);
-  let h = `<div class="mh"><span>${y}年${m + 1}月</span></div><div class="dow">${[...WD].map(x => `<div>${x}</div>`).join('')}</div>`;
-  for (let w = 0; w < nw; w++) h += week(new Date(y, m, 1 - f.getDay() + w * 7), m);
+  const f = new Date(y, m, 1), off = (f.getDay() - S.ws + 7) % 7, nw = Math.ceil((off + new Date(y, m + 1, 0).getDate()) / 7);
+  let h = `<div class="mh"><span>${y}年${m + 1}月</span></div><div class="dow">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = (S.ws + i) % 7; return `<div class="${d === 0 ? 'sun' : d === 6 ? 'sat' : ''}">${WD[d]}</div>`; }).join('')}</div>`;
+  for (let w = 0; w < nw; w++) h += week(new Date(y, m, 1 - off + w * 7), m);
   return h;
 }
 function drawPanel() {
@@ -275,18 +275,30 @@ function calView(M) {
 }
 
 /* ===== 掲示板 ===== */
-const postsHtml = () => [...S.posts].sort((a, b) => (b.ts || 0) - (a.ts || 0)).map(p => {
-  const me = p.by === S.uid, n = nm(p.by), dt = new Date(Number(p.ts) || 0);
-  return `<div class="pm${me ? ' me' : ''}"><div class="av">${esc(n.slice(0, 1))}</div><div class="pb"><div class="pn">${esc(n)}</div><div class="bub">${link(p.txt).replace(/\n/g, '<br>')}</div><div class="pd">${dt.getMonth() + 1}月${dt.getDate()}日 ${pad(dt.getHours())}:${pad(dt.getMinutes())}${me ? `<span class="dl" data-del="${esc(p.id)}">削除</span>` : ''}</div></div></div>`;
-}).join('') || '<div class="item sub">まだメモがありません。下の入力欄から書いてみましょう</div>';
+let bq = '';
+const postsHtml = () => {
+  const ps = [...S.posts].sort((a, b) => (a.ts || 0) - (b.ts || 0)).filter(p => !bq || ((p.txt || '') + ' ' + nm(p.by)).toLowerCase().includes(bq));
+  if (!ps.length) return `<div class="item sub">${bq ? '該当するメモがありません' : 'まだメモがありません。下の入力欄から書いてみましょう'}</div>`;
+  return ps.map(p => {
+    const me = p.by === S.uid, n = nm(p.by), dt = new Date(Number(p.ts) || 0);
+    return `<div class="pm${me ? ' me' : ''}"><div class="av">${esc(n.slice(0, 1))}</div><div class="pb"><div class="pn">${esc(n)}</div><div class="bub">${link(p.txt).replace(/\n/g, '<br>')}</div><div class="pd">${dt.getMonth() + 1}月${dt.getDate()}日 ${pad(dt.getHours())}:${pad(dt.getMinutes())}${me ? `<span class="dl" data-del="${esc(p.id)}">削除</span>` : ''}</div></div></div>`;
+  }).join('');
+};
+const drawBoard = stick => { const bl = $('#bl'); if (!bl) return; const near = stick || bl.scrollHeight - bl.scrollTop - bl.clientHeight < 80; bl.innerHTML = postsHtml(); if (near) bl.scrollTop = bl.scrollHeight; };
+function toggleBS() {
+  const b = $('#bsr'); if (!b) return;
+  if (b.style.display === 'none') { b.style.display = ''; $('#bq').focus(); }
+  else { b.style.display = 'none'; bq = ''; $('#bq').value = ''; drawBoard(true); }
+}
 function boardView(M) {
-  M.innerHTML = `<div id="bl">${postsHtml()}</div><div class="cmp"><textarea id="bt" rows="1" placeholder="メモ・リマインドを書く"></textarea><button id="bs">送信</button></div>`;
-  const bt = $('#bt');
+  M.innerHTML = `<div id="bsr" class="bsr" style="display:none"><input class="w" id="bq" placeholder="メモを検索" autocomplete="off"></div><div id="bl">${postsHtml()}</div><div class="cmp"><textarea id="bt" rows="1" placeholder="メモ・リマインドを書く"></textarea><button id="bs">送信</button></div>`;
+  const bt = $('#bt'); $('#bl').scrollTop = $('#bl').scrollHeight;
+  $('#bq').oninput = e => { bq = e.target.value.trim().toLowerCase(); drawBoard(true); };
   bt.oninput = () => { bt.style.height = 'auto'; bt.style.height = Math.min(bt.scrollHeight, 120) + 'px'; };
-  $('#bs').onclick = () => { const t = bt.value.trim(); if (!t) return; upsert('posts', { id: rid(), by: S.uid, txt: t, ts: Date.now() }); bt.value = ''; bt.style.height = 'auto'; $('#bl').innerHTML = postsHtml(); };
+  $('#bs').onclick = () => { const t = bt.value.trim(); if (!t) return; upsert('posts', { id: rid(), by: S.uid, txt: t, ts: Date.now() }); bt.value = ''; bt.style.height = 'auto'; drawBoard(true); };
   $('#bl').onclick = e => {
     const x = e.target.closest('[data-del]'); if (!x) return;
-    if (x.dataset.arm) { remove('posts', x.dataset.del); $('#bl').innerHTML = postsHtml(); } else { x.dataset.arm = 1; x.textContent = 'もう一度タップで削除'; }
+    if (x.dataset.arm) { remove('posts', x.dataset.del); drawBoard(); } else { x.dataset.arm = 1; x.textContent = 'もう一度タップで削除'; }
   };
 }
 
@@ -303,12 +315,13 @@ function settingsView(M) {
     `<div class="sec" style="display:flex;justify-content:space-between;align-items:center">分類（タップで編集）<button id="ca">＋追加</button></div>` +
     own.map(c => `<div class="row" style="padding:10px 12px"><span data-ce="${esc(c.id)}" style="flex:1"><span class="tag" style="background:${colr(c.color)};color:${colr(c.tc || '#ffffff')}">${esc(c.name)}</span> ✎</span><select data-c="${esc(c.id)}">${[['hide', '相手に非表示'], ['view', '閲覧のみ'], ['edit', '閲覧＆編集可']].map(o => `<option value="${o[0]}" ${c.perm === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`).join('') +
     (others.length ? `<div class="sec">相手の分類</div>` + others.map(c => `<div class="row" style="padding:10px 12px"><span class="tag" style="border:1.5px solid ${colr(c.color)};color:${colr(c.color)}">${esc(c.name)}</span><span class="sub">${esc(nm(c.owner))} · ${c.perm === 'edit' ? '編集できます' : '閲覧のみ'}</span></div>`).join('') : '') +
-    `<div class="sec">表示</div><div class="row" style="padding:10px 12px"><span>六曜を表示</span><input type="checkbox" id="rk" ${S.rk !== false ? 'checked' : ''}></div><div class="row" style="padding:10px 12px"><span>時刻の入力刻み</span><select id="stp"><option value="5" ${S.step !== 1 ? 'selected' : ''}>5分</option><option value="1" ${S.step === 1 ? 'selected' : ''}>1分</option></select></div><div class="row" style="padding:10px 12px"><span>ページ拡大</span><span><button id="zm">−</button> ${Math.round(S.zoom * 100)}% <button id="zp">＋</button></span></div>` +
+    `<div class="sec">表示</div><div class="row" style="padding:10px 12px"><span>六曜を表示</span><input type="checkbox" id="rk" ${S.rk !== false ? 'checked' : ''}></div><div class="row" style="padding:10px 12px"><span>週の始まり（この端末のみ）</span><select id="wsel"><option value="0" ${S.ws !== 1 ? 'selected' : ''}>日曜</option><option value="1" ${S.ws === 1 ? 'selected' : ''}>月曜</option></select></div><div class="row" style="padding:10px 12px"><span>時刻の入力刻み</span><select id="stp"><option value="5" ${S.step !== 1 ? 'selected' : ''}>5分</option><option value="1" ${S.step === 1 ? 'selected' : ''}>1分</option></select></div><div class="row" style="padding:10px 12px"><span>ページ拡大</span><span><button id="zm">−</button> ${Math.round(S.zoom * 100)}% <button id="zp">＋</button></span></div>` +
     `<div class="sec">データ</div><div class="item sub">予定はこの端末に保存され、共有中はFirebaseにも自動でバックアップされます。${S.outbox.length ? '<br>送信待ち: ' + S.outbox.length + '件' : ''}</div>`;
   M.querySelectorAll('select[data-c]').forEach(s => s.onchange = () => { const c = cal(s.dataset.c); c.perm = s.value; upsert('cals', c); });
   M.querySelectorAll('[data-ce]').forEach(x => x.onclick = () => catEdit(x.dataset.ce)); $('#ca').onclick = () => catEdit();
   $('#nm').onchange = e => { S.name = e.target.value.trim(); save(); queue('meta', 'main', { name: true }); };
   $('#rk').onchange = e => { S.rk = e.target.checked; save(); };
+  $('#wsel').onchange = e => { S.ws = +e.target.value === 1 ? 1 : 0; save(); };
   $('#stp').onchange = e => { S.step = +e.target.value === 1 ? 1 : 5; save(); };
   $('#zp').onclick = () => { S.zoom = Math.min(1.6, +(S.zoom + .1).toFixed(1)); save(); render(); };
   $('#zm').onclick = () => { S.zoom = Math.max(.7, +(S.zoom - .1).toFixed(1)); save(); render(); };
@@ -373,13 +386,13 @@ function doJoin(code, meta, uid) {
 }
 
 /* ===== 予定・分類の編集 ===== */
-const tSel = (id, v, dis) => {
-  const ok = /^\d{2}:\d{2}$/.test(v || ''), hh = ok ? v.slice(0, 2) : '', mm = ok ? v.slice(3, 5) : '00', stp = S.step === 1 ? 1 : 5;
+const tSel = (id, v, dis, dh) => {
+  const ok = /^\d{2}:\d{2}$/.test(v || ''), hh = ok ? v.slice(0, 2) : dh, mm = ok ? v.slice(3, 5) : '00', stp = S.step === 1 ? 1 : 5;
   const ms = []; for (let i = 0; i < 60; i += stp) ms.push(pad(i)); if (ok && !ms.includes(mm)) { ms.push(mm); ms.sort(); }
-  const hs = ['<option value="">--</option>'].concat(Array.from({ length: 24 }, (_, i) => `<option value="${pad(i)}" ${pad(i) === hh ? 'selected' : ''}>${pad(i)}</option>`)).join('');
-  return `<span class="tp"><select id="${id}h" ${dis}>${hs}</select><span>:</span><select id="${id}m" ${dis || (hh === '' ? 'disabled' : '')}>${ms.map(x => `<option value="${x}" ${x === mm ? 'selected' : ''}>${x}</option>`).join('')}</select></span>`;
+  const hs = Array.from({ length: 24 }, (_, i) => `<option value="${pad(i)}" ${pad(i) === hh ? 'selected' : ''}>${pad(i)}</option>`).join('');
+  return `<span class="tp"><select id="${id}h" ${dis}>${hs}</select><span>:</span><select id="${id}m" ${dis}>${ms.map(x => `<option value="${x}" ${x === mm ? 'selected' : ''}>${x}</option>`).join('')}</select></span>`;
 };
-const tv = id => { const h = $('#' + id + 'h').value; return h === '' ? '' : h + ':' + $('#' + id + 'm').value; };
+const tv = id => $('#' + id + 'h').value + ':' + $('#' + id + 'm').value;
 function edit(id, d) {
   const opts = editable(); let e;
   if (id) e = S.ev.find(x => x.id === id);
@@ -392,26 +405,31 @@ function edit(id, d) {
   const c = cal(e.cal) || opts[0], ro = !(c.owner === S.uid || c.perm === 'edit'), dis = ro ? 'disabled' : '', list = ro ? [c] : opts;
   sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${e.isNew ? '予定を追加' : ro ? '予定（閲覧のみ）' : '予定を編集'}</b><button id="ok" ${dis}>保存</button></div>
 <input class="w" id="f-t" placeholder="タイトル" value="${esc(e.t)}" ${dis}>
-<div class="row"><span>開始</span><span class="two"><input type="date" id="f-d" value="${esc(e.d)}" ${dis}>${tSel('f-s', e.s, dis)}</span></div>
-<div class="row"><span>終了</span><span class="two"><input type="date" id="f-ed" value="${esc(e.ed || e.d)}" ${dis}>${tSel('f-e', e.e, dis)}</span></div>
+<div class="row"><span>終日</span><input type="checkbox" id="f-ad" ${!e.isNew && !e.s && !e.e ? 'checked' : ''} ${dis}></div>
+<div class="row"><span>塗りつぶして表示</span><input type="checkbox" id="f-fl" ${e.fill === true ? 'checked' : ''} ${dis}></div>
+<div class="sub" style="padding:4px 2px 0">自分の予定は常に塗りつぶし表示です。ONにすると、相手の画面でも塗りつぶしで表示されます。</div>
+<div class="row"><span>開始</span><span class="two"><input type="date" id="f-d" value="${esc(e.d)}" ${dis}>${tSel('f-s', e.s, dis, '09')}</span></div>
+<div class="row"><span>終了</span><span class="two"><input type="date" id="f-ed" value="${esc(e.ed || e.d)}" ${dis}>${tSel('f-e', e.e, dis, '10')}</span></div>
 <div class="row"><span>繰り返し</span><select id="f-r" ${dis}>${[['none', 'なし'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']].map(o => `<option value="${o[0]}" ${e.rep === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
 <div class="row"><span>分類</span><select id="f-c" ${dis}>${list.map(x => `<option value="${esc(x.id)}" ${e.cal === x.id ? 'selected' : ''}>${esc(x.name)}${x.owner !== S.uid ? '（共有）' : ''}</option>`).join('')}</select></div>
 <textarea id="f-m" rows="3" placeholder="メモ・URL" ${dis}>${esc(e.memo)}</textarea><div style="padding:6px 0;font-size:13px">${link(e.memo)}</div>
 ${!e.isNew && e.by ? `<div class="sub">作成: ${esc(nm(e.by))}</div>` : ''}${!e.isNew && !ro ? '<button id="dl" style="color:#ff3b30">削除</button>' : ''}`);
   $('#x').onclick = cl;
-  ['f-s', 'f-e'].forEach(k => { $('#' + k + 'h').onchange = () => { $('#' + k + 'm').disabled = $('#' + k + 'h').value === ''; }; });
+  const adj = () => document.querySelectorAll('#pn .tp').forEach(x => { x.style.display = $('#f-ad').checked ? 'none' : ''; });
+  $('#f-ad').onchange = adj; adj();
   ['f-sh', 'f-sm'].forEach(id => $('#' + id).addEventListener('change', () => {
-    const a = tv('f-s'); if (!a || $('#f-d').value !== $('#f-ed').value) return;
-    const b = tv('f-e'); if (b && b > a) return;
+    if ($('#f-ad').checked) return;
+    const a = tv('f-s'); if ($('#f-d').value !== $('#f-ed').value) return;
+    const b = tv('f-e'); if (b > a) return;
     const [h, m] = a.split(':').map(Number), t = Math.min(23 * 60 + 59, h * 60 + m + 60), hh = pad(Math.floor(t / 60)), mm = pad(t % 60);
     $('#f-eh').value = hh; const sm = $('#f-em'); if (![...sm.options].some(o => o.value === mm)) sm.add(new Option(mm, mm)); sm.value = mm; sm.disabled = false;
   }));
   $('#f-d').onchange = () => { if ($('#f-ed').value < $('#f-d').value) $('#f-ed').value = $('#f-d').value; };
   $('#ok').onclick = () => {
     const t = $('#f-t').value.trim(); if (!t) return;
-    let dd = $('#f-d').value, ed = $('#f-ed').value || dd, s = tv('f-s'), en = tv('f-e');
+    let dd = $('#f-d').value, ed = $('#f-ed').value || dd, ad = $('#f-ad').checked, s = ad ? '' : tv('f-s'), en = ad ? '' : tv('f-e');
     if (!dd) return; if (ed < dd) ed = dd; if (ed === dd && s && en && en < s) en = s;
-    const o = Object.assign({}, e, { t, d: dd, ed, s, e: en, rep: $('#f-r').value, cal: $('#f-c').value, memo: $('#f-m').value }); delete o.isNew;
+    const o = Object.assign({}, e, { t, d: dd, ed, s, e: en, fill: $('#f-fl').checked, rep: $('#f-r').value, cal: $('#f-c').value, memo: $('#f-m').value }); delete o.isNew;
     upsert('ev', o); cl(); render();
   };
   if ($('#dl')) $('#dl').onclick = () => { remove('ev', e.id); cl(); render(); };
@@ -460,7 +478,7 @@ function render() {
   VEc = null; drawPanel(); document.body.style.zoom = S.zoom;
   const t = $('#ttl'); if (document.activeElement !== t) t.value = S.title;
   const ic = S.tab === 'cal';
-  $('#sb').style.display = $('#md').style.display = ic ? '' : 'none';
+  $('#sb').style.display = (ic || S.tab === 'list') ? '' : 'none'; $('#md').style.display = ic ? '' : 'none';
   $('#md').textContent = S.mode === 'h' ? '縦' : '横';
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === S.tab));
   $('#fab').style.display = ic ? '' : 'none';
@@ -478,9 +496,9 @@ function onShow() {
 }
 function init() {
   $('#ttl').onchange = e => { S.title = e.target.value.trim() || '共通カレンダー'; e.target.value = S.title; save(); queue('meta', 'main', { title: true }); };
-  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; vr(); render(); });
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; bq = ''; vr(); render(); });
   $('#fab').onclick = () => edit(null, S.sel);
-  $('#sb').onclick = searchSheet;
+  $('#sb').onclick = () => { if (S.tab === 'list') toggleBS(); else searchSheet(); };
   $('#md').onclick = () => { S.mode = S.mode === 'h' ? 'v' : 'h'; vr(); render(); };
   $('#sh').onclick = e => { if (e.target.id === 'sh') cl(); };
   addEventListener('pagehide', saveNow);
