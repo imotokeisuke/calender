@@ -1,5 +1,5 @@
 // バージョンを上げると、次回起動時にキャッシュが入れ替わります
-const V = 'kyotsu-cal-v4';
+const V = 'kyotsu-cal-v5';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'firebase-config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

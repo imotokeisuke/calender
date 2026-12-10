@@ -19,7 +19,7 @@ let today = new Date();
 /* ===== 状態（localStorageから即読み込み） ===== */
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
-S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, ws: 0, dp: true, uid: '', name: '', asked: false,
+S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, ws: 0, fills: {}, dp: true, uid: '', name: '', asked: false,
   room: '', members: {}, cals: [], ev: [], posts: [], outbox: [] }, S || {});
 if (!S.uid) S.uid = rid();
 if (!S.sel) S.sel = fmt(today);
@@ -130,7 +130,7 @@ function upsert(col, obj) {
 }
 function remove(col, id) {
   S[col] = S[col].filter(x => x.id !== id);
-  if (col === 'ev') VEc = null;
+  if (col === 'ev') { VEc = null; delete S.fills[id]; }
   queue('del', col, id); save();
 }
 async function flush() {
@@ -195,7 +195,7 @@ function starts(e, ds) {
 }
 function kOf(e, ds) { const dr = dur(e); for (let k = 0; k <= dr; k++) if (starts(e, fmt(addD(P(ds), -k)))) return k; return -1; }
 function chip(g) {
-  const e = g.e, c = cal(e.cal), m = c.owner === S.uid || e.fill === true, col = colr(c.color);
+  const e = g.e, c = cal(e.cal), m = c.owner === S.uid || S.fills[e.id] === true, col = colr(c.color);
   return `<div class="chip ${m ? 'mine' : 'other'}${g.cl ? ' cl' : ''}${g.cr ? ' cr' : ''}" style="grid-column:${g.s + 1}/${g.t + 2};grid-row:${g.l + 2};background:${col};border-color:${col};color:${m ? colr(c.tc || '#ffffff') : col}">${esc(e.t)}</div>`;
 }
 function week(ws, m) {
@@ -274,13 +274,14 @@ function calView(M) {
   };
 }
 
-/* ===== 掲示板 ===== */
+/* ===== つぶやき ===== */
 let bq = '';
+const pname = p => p.by === S.uid ? nm(p.by) : ((S.members[p.by] && S.members[p.by].name) || p.nm || '相手');
 const postsHtml = () => {
-  const ps = [...S.posts].sort((a, b) => (a.ts || 0) - (b.ts || 0)).filter(p => !bq || ((p.txt || '') + ' ' + nm(p.by)).toLowerCase().includes(bq));
+  const ps = [...S.posts].sort((a, b) => (a.ts || 0) - (b.ts || 0)).filter(p => !bq || ((p.txt || '') + ' ' + pname(p)).toLowerCase().includes(bq));
   if (!ps.length) return `<div class="item sub">${bq ? '該当するメモがありません' : 'まだメモがありません。下の入力欄から書いてみましょう'}</div>`;
   return ps.map(p => {
-    const me = p.by === S.uid, n = nm(p.by), dt = new Date(Number(p.ts) || 0);
+    const me = p.by === S.uid, n = pname(p), dt = new Date(Number(p.ts) || 0);
     return `<div class="pm${me ? ' me' : ''}"><div class="av">${esc(n.slice(0, 1))}</div><div class="pb"><div class="pn">${esc(n)}</div><div class="bub">${link(p.txt).replace(/\n/g, '<br>')}</div><div class="pd">${dt.getMonth() + 1}月${dt.getDate()}日 ${pad(dt.getHours())}:${pad(dt.getMinutes())}${me ? `<span class="dl" data-del="${esc(p.id)}">削除</span>` : ''}</div></div></div>`;
   }).join('');
 };
@@ -295,7 +296,7 @@ function boardView(M) {
   const bt = $('#bt'); $('#bl').scrollTop = $('#bl').scrollHeight;
   $('#bq').oninput = e => { bq = e.target.value.trim().toLowerCase(); drawBoard(true); };
   bt.oninput = () => { bt.style.height = 'auto'; bt.style.height = Math.min(bt.scrollHeight, 120) + 'px'; };
-  $('#bs').onclick = () => { const t = bt.value.trim(); if (!t) return; upsert('posts', { id: rid(), by: S.uid, txt: t, ts: Date.now() }); bt.value = ''; bt.style.height = 'auto'; drawBoard(true); };
+  $('#bs').onclick = () => { const t = bt.value.trim(); if (!t) return; upsert('posts', { id: rid(), by: S.uid, nm: S.name || '', txt: t, ts: Date.now() }); bt.value = ''; bt.style.height = 'auto'; drawBoard(true); };
   $('#bl').onclick = e => {
     const x = e.target.closest('[data-del]'); if (!x) return;
     if (x.dataset.arm) { remove('posts', x.dataset.del); drawBoard(); } else { x.dataset.arm = 1; x.textContent = 'もう一度タップで削除'; }
@@ -309,8 +310,8 @@ function settingsView(M) {
   const cfg = Cloud.configured();
   const share = S.room
     ? `<div class="item"><div class="sub">共有コード（パートナーに送ってください）</div><div class="code">${esc(fmtCode(S.room))}</div><div class="two"><button id="cc">コピー</button><button id="cs">送る</button></div><div class="sub" style="margin-top:6px">メンバー: ${esc(Object.keys(S.members).map(nm).join('、') || '—')}</div></div><div class="item"><button id="lv" style="color:#ff3b30">共有をやめる</button></div>`
-    : `<div class="item"><button class="btn" id="rc">新しいルームを作って共有する</button><button class="btn" id="rj">共有コードで参加する</button><div class="sub">${cfg ? 'パートナーと予定・掲示板を同期します' : '⚠️ firebase-config.js が未設定のため、共有は使えません（READMEを参照）'}</div></div>`;
-  M.innerHTML = `<div class="sec">名前（掲示板に表示されます）</div><div class="row" style="padding:10px 12px"><span>自分の名前</span><input id="nm" value="${esc(S.name)}" maxlength="12" placeholder="未設定"></div>` +
+    : `<div class="item"><button class="btn" id="rc">新しいルームを作って共有する</button><button class="btn" id="rj">共有コードで参加する</button><div class="sub">${cfg ? 'パートナーと予定・つぶやきを同期します' : '⚠️ firebase-config.js が未設定のため、共有は使えません（READMEを参照）'}</div></div>`;
+  M.innerHTML = `<div class="sec">名前（つぶやきに表示されます）</div><div class="row" style="padding:10px 12px"><span>自分の名前</span><input id="nm" value="${esc(S.name)}" maxlength="12" placeholder="未設定"></div>` +
     `<div class="sec">共有</div>${share}` +
     `<div class="sec" style="display:flex;justify-content:space-between;align-items:center">分類（タップで編集）<button id="ca">＋追加</button></div>` +
     own.map(c => `<div class="row" style="padding:10px 12px"><span data-ce="${esc(c.id)}" style="flex:1"><span class="tag" style="background:${colr(c.color)};color:${colr(c.tc || '#ffffff')}">${esc(c.name)}</span> ✎</span><select data-c="${esc(c.id)}">${[['hide', '相手に非表示'], ['view', '閲覧のみ'], ['edit', '閲覧＆編集可']].map(o => `<option value="${o[0]}" ${c.perm === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`).join('') +
@@ -406,8 +407,7 @@ function edit(id, d) {
   sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${e.isNew ? '予定を追加' : ro ? '予定（閲覧のみ）' : '予定を編集'}</b><button id="ok" ${dis}>保存</button></div>
 <input class="w" id="f-t" placeholder="タイトル" value="${esc(e.t)}" ${dis}>
 <div class="row"><span>終日</span><input type="checkbox" id="f-ad" ${!e.isNew && !e.s && !e.e ? 'checked' : ''} ${dis}></div>
-<div class="row"><span>塗りつぶして表示</span><input type="checkbox" id="f-fl" ${e.fill === true ? 'checked' : ''} ${dis}></div>
-<div class="sub" style="padding:4px 2px 0">自分の予定は常に塗りつぶし表示です。ONにすると、相手の画面でも塗りつぶしで表示されます。</div>
+${!e.isNew && c.owner !== S.uid ? `<div class="row"><span>塗りつぶして表示</span><input type="checkbox" id="f-fl" ${S.fills[e.id] ? 'checked' : ''}></div><div class="sub" style="padding:4px 2px 0">相手の予定の見え方を、自分の画面だけ変えられます（相手の画面には影響しません）。</div>` : ''}
 <div class="row"><span>開始</span><span class="two"><input type="date" id="f-d" value="${esc(e.d)}" ${dis}>${tSel('f-s', e.s, dis, '09')}</span></div>
 <div class="row"><span>終了</span><span class="two"><input type="date" id="f-ed" value="${esc(e.ed || e.d)}" ${dis}>${tSel('f-e', e.e, dis, '10')}</span></div>
 <div class="row"><span>繰り返し</span><select id="f-r" ${dis}>${[['none', 'なし'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月'], ['yearly', '毎年']].map(o => `<option value="${o[0]}" ${e.rep === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
@@ -417,6 +417,7 @@ ${!e.isNew && e.by ? `<div class="sub">作成: ${esc(nm(e.by))}</div>` : ''}${!e
   $('#x').onclick = cl;
   const adj = () => document.querySelectorAll('#pn .tp').forEach(x => { x.style.display = $('#f-ad').checked ? 'none' : ''; });
   $('#f-ad').onchange = adj; adj();
+  if ($('#f-fl')) $('#f-fl').onchange = ev => { if (ev.target.checked) S.fills[e.id] = true; else delete S.fills[e.id]; save(); render(); };
   ['f-sh', 'f-sm'].forEach(id => $('#' + id).addEventListener('change', () => {
     if ($('#f-ad').checked) return;
     const a = tv('f-s'); if ($('#f-d').value !== $('#f-ed').value) return;
@@ -429,7 +430,7 @@ ${!e.isNew && e.by ? `<div class="sub">作成: ${esc(nm(e.by))}</div>` : ''}${!e
     const t = $('#f-t').value.trim(); if (!t) return;
     let dd = $('#f-d').value, ed = $('#f-ed').value || dd, ad = $('#f-ad').checked, s = ad ? '' : tv('f-s'), en = ad ? '' : tv('f-e');
     if (!dd) return; if (ed < dd) ed = dd; if (ed === dd && s && en && en < s) en = s;
-    const o = Object.assign({}, e, { t, d: dd, ed, s, e: en, fill: $('#f-fl').checked, rep: $('#f-r').value, cal: $('#f-c').value, memo: $('#f-m').value }); delete o.isNew;
+    const o = Object.assign({}, e, { t, d: dd, ed, s, e: en, rep: $('#f-r').value, cal: $('#f-c').value, memo: $('#f-m').value }); delete o.isNew;
     upsert('ev', o); cl(); render();
   };
   if ($('#dl')) $('#dl').onclick = () => { remove('ev', e.id); cl(); render(); };
@@ -468,7 +469,7 @@ function searchSheet() {
 }
 function welcome() {
   if (S.name || S.asked) return; S.asked = true; save();
-  sheet(`<div class="row" style="border:0"><b>はじめまして</b><span></span></div><div class="sub" style="padding-bottom:8px">掲示板などに表示する名前を入力してください（あとで設定からも変更できます）</div><input class="w" id="wn" maxlength="12" placeholder="名前"><button class="btn" id="wk">決定</button><button class="btn sub" id="wl">あとで</button>`);
+  sheet(`<div class="row" style="border:0"><b>はじめまして</b><span></span></div><div class="sub" style="padding-bottom:8px">つぶやきなどに表示する名前を入力してください（あとで設定からも変更できます）</div><input class="w" id="wn" maxlength="12" placeholder="名前"><button class="btn" id="wk">決定</button><button class="btn sub" id="wl">あとで</button>`);
   $('#wk').onclick = () => { S.name = $('#wn').value.trim(); saveNow(); queue('meta', 'main', { name: true }); cl(); if (S.tab === 'set') render(); };
   $('#wl').onclick = cl;
 }
