@@ -55,18 +55,23 @@ function hol(y) {
   }
   return HC[y] = h;
 }
-const LF = (() => { try { return new Intl.DateTimeFormat('en-u-ca-chinese', { month: 'numeric', day: 'numeric', timeZone: 'Asia/Tokyo' }); } catch (e) { return null; } })();
+/* 六曜: 日本時間の朔(新月)と中気から天文計算した「旧暦の月の初日」の一覧（2000〜2100年）を内蔵。
+   端末の暦計算に依存しないので、どの端末でも同じ結果になります。2033年問題など規則で決まらない月は空欄。 */
+const RKT = { s: 10903, l: '11011001001011011100100101011101010010101101101001010101101010101010101101100101010101101100100101110110010010110111001001010111010100101011011010010101011101001010101101010101010101011010101001011101010100101101101010010101110101001010111010100101011011010010101011010101010101011010101010101011010101001011011010100101011101010010101110101001001110110100100110110110010011010110101010101010110101010010110110101001010111010100101011101010010011011101001001101110100100101110101010010110110101010010110110101010010110110101001010110110100100110111010010010111101001001011101100100101101101010010101101101010010101101101010010101101101001010101110100100110111010010010111011001001011011010100101011101010010101101011001010101101011001010101101101001001101110100100101110110010010110110101001010111010100101011011010010101011010101010101011010101010101011011001001011101100100101101110010010101110101001010110110100101010110101010101010110101010101010110101010010111010101001011011010100101011101010010101110101001001101110100101010110101010101010110101010100110110101010010110110101001010111010100100111101010010011011101001001101101010100110101101010101010101101010100101101101010010101110101001010110110100100110111010010011011101001001011101010100101', m: 'jklabcdefghijklabcdDefghijklabcdefghijklabcdefghijklabBcdefghijklabcdefghijklabcdefgGhijklabcdefghijklabcdefghijklabcdeEfghijklabcdefghijklabcdefghijklabcCdefghijklabcdefghijklabcdefghiIjklabcdefghijklabcdefghijklabcdeEfghijklabcdefghijklabcdefghijklabcdDefghijklabcdefghijklabcdefghijklabBcdefghijklabcdefghijklabcdefFghijklabcdefghijklabcdefghijklabcdeEfghijklabcdefghijklabcdefghijklabcCdefghijklabcdefghijklabcdefg?????????defghijklabcdefghijklabcdefFghijklabcdefghijklabcdefghijklabcdeEfghijklabcdefghijklabcdefghijklabBcdefghijklabcdefghijklabcdefgGhijklabcdefghijklabcdefghijklabcdeEfghijklabcdefghijklabcdefghijklabcCdefghijklabcdefghijklabcdefghHi????bcdefghijklabcdefghijklabcdefFghijklabcdefghijklabcdefghijklabcdDefghijklabcdefghijklabcdefghijklabcCdefghijklabcdefghijklabcdefgGhijklabcdefghijklabcdefghijklabcdeEfghijklabcdefghijklabcdefghijklabcdDefghijklabcdefghijklabcdefghHijklabcdefghijklabcdefghijklabcdefFghijklabcdefghijklabcdefghijklabcdDefghijklabcdefghijklabcdefghijklabcCdefghijklabcdefghijklabcdefgGhijklabcdefghijklabcdefghijklabcdeEfghijklabcdefghijklabcdefghijklabcdDefghijklabcdefghijklabcdefghHijklabcdefghijklabcdefghijklabcdefFghijklabcdefghijklabcdefghijklabcdDefghijklabcdefghijklabcdefghijklabcCdefghijklabcdefghijkla' };
 const RN = ['大安', '赤口', '先勝', '友引', '先負', '仏滅'], RC = {};
+let RKS = null;
 function rokuyo(d) {
-  if (!LF) return '';
   const k = fmt(d);
   if (RC[k] !== undefined) return RC[k];
+  if (!RKS) { RKS = [RKT.s]; for (let i = 0; i < RKT.l.length; i++) RKS.push(RKS[i] + (RKT.l[i] === '1' ? 30 : 29)); }
+  const dn = Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
   let r = '';
-  try {
-    const p = LF.formatToParts(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12));
-    const m = parseInt(p.find(x => x.type === 'month').value, 10), dd = parseInt(p.find(x => x.type === 'day').value, 10);
-    if (m && dd) r = RN[(m + dd) % 6];
-  } catch (e) {}
+  if (dn >= RKS[0] && dn < RKS[RKS.length - 1]) {
+    let lo = 0, hi = RKS.length - 2;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (RKS[mid] <= dn) lo = mid; else hi = mid - 1; }
+    const c = RKT.m[lo];
+    if (c !== '?') r = RN[(c.toLowerCase().charCodeAt(0) - 96 + dn - RKS[lo] + 1) % 6];
+  }
   return RC[k] = r;
 }
 
