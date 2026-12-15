@@ -28,8 +28,8 @@ let st = 0;
 const saveNow = () => { clearTimeout(st); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const save = () => { clearTimeout(st); st = setTimeout(saveNow, 200); };
 let ym = [today.getFullYear(), today.getMonth()];
-let VA = -3, VB = 8, VT = null, LT = {}, VEc = null, lastTab = '', cstate = 'idle', cerr = '';
-const vr = () => { VA = -3; VB = 8; VT = null; };
+let VA = -10, VB = 45, VT = null, vAnc = null, curM = null, LT = {}, VEc = null, lastTab = '', cstate = 'idle', cerr = '';
+const vr = () => { VA = -10; VB = 45; VT = null; vAnc = null; };
 
 const nm = u => u === S.uid ? (S.name || '自分') : ((S.members[u] && S.members[u].name) || '相手');
 const cal = id => S.cals.find(c => c.id === id);
@@ -168,7 +168,7 @@ function applyMeta(d) {
   S.members = d.members || {};
   const me = S.members[S.uid];
   if (me && me.name && !S.name) S.name = me.name;
-  if (d.title && d.title !== S.title && !S.outbox.some(o => o.op === 'meta' && o.data.title)) { S.title = d.title; $('#ttl').value = S.title; }
+  if (d.title && d.title !== S.title && !S.outbox.some(o => o.op === 'meta' && o.data.title)) { S.title = d.title; }
   save(); softRender();
 }
 async function startSync() {
@@ -203,24 +203,27 @@ function chip(g) {
   const e = g.e, c = cal(e.cal), m = c.owner === S.uid || S.fills[e.id] === true, col = colr(c.color);
   return `<div class="chip ${m ? 'mine' : 'other'}${g.cl ? ' cl' : ''}${g.cr ? ' cr' : ''}" style="grid-column:${g.s + 1}/${g.t + 2};grid-row:${g.l + 2};background:${col};border-color:${col};color:${m ? colr(c.tc || '#ffffff') : col}">${esc(e.t)}</div>`;
 }
-function week(ws, m) {
+function week(ws, m, cont) {
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => addD(ws, i)), segs = [];
   VE().forEach(e => { const dr = dur(e); for (let k = -dr; k < 7; k++) if (starts(e, fmt(addD(ws, k)))) segs.push({ e, s: Math.max(k, 0), t: Math.min(k + dr, 6), cl: k < 0, cr: k + dr > 6 }); });
   segs.sort((a, b) => a.s - b.s || (b.t - b.s) - (a.t - a.s) || (a.e.s || '').localeCompare(b.e.s || ''));
   const end = [], hid = [0, 0, 0, 0, 0, 0, 0];
   segs.forEach(g => { let i = end.findIndex(x => x < g.s); if (i < 0) i = end.length; end[i] = g.t; g.l = i; if (i >= MAXL) for (let d = g.s; d <= g.t; d++) hid[d]++; });
   const td = fmt(today);
-  return `<div class="wk"><div class="bg">${days.map(d => `<div class="bgc ${d.getMonth() !== m ? 'o' : ''} ${fmt(d) === S.sel ? 'sel' : ''}" data-d="${fmt(d)}"></div>`).join('')}</div>` +
+  return `<div class="wk" data-ws="${fmt(ws)}"><div class="bg">${days.map(d => `<div class="bgc ${cont ? '' : (d.getMonth() !== m ? 'o' : '')} ${fmt(d) === S.sel ? 'sel' : ''}" data-d="${fmt(d)}"></div>`).join('')}</div>` +
     days.map((d, i) => {
       const ds = fmt(d), h = hol(d.getFullYear())[ds], r = S.rk !== false ? rokuyo(d) : '';
-      return `<div class="n ${d.getMonth() !== m ? 'o' : ''} ${ds === td ? 'today' : ''} ${d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''} ${h ? 'hol' : ''}" style="grid-column:${i + 1}"><div class="nr"><span>${d.getDate()}</span><small>${r}</small></div>${h ? `<small class="hn">${h}</small>` : ''}</div>`;
+      return `<div class="n ${!cont && d.getMonth() !== m ? 'o' : ''} ${ds === td ? 'today' : ''} ${d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''} ${h ? 'hol' : ''}" style="grid-column:${i + 1}"><div class="nr"><span>${cont && d.getDate() === 1 ? (d.getMonth() + 1) + '/1' : d.getDate()}</span><small>${r}</small></div>${h ? `<small class="hn">${h}</small>` : ''}</div>`;
     }).join('') +
     segs.filter(g => g.l < MAXL).map(chip).join('') +
     hid.map((n, i) => n ? `<div class="more" style="grid-column:${i + 1};grid-row:${MAXL + 2}">+${n}</div>` : '').join('') + '</div>';
 }
+const wkStart = d => addD(d, -((d.getDay() - S.ws + 7) % 7));
+const dowRow = cls => `<div class="dow${cls || ''}">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = (S.ws + i) % 7; return `<div class="${d === 0 ? 'sun' : d === 6 ? 'sat' : ''}">${WD[d]}</div>`; }).join('')}</div>`;
+const setHd = (y, m) => { $('#hd').textContent = `${y}年${m + 1}月`; };
 function month(y, m) {
   const f = new Date(y, m, 1), off = (f.getDay() - S.ws + 7) % 7, nw = Math.ceil((off + new Date(y, m + 1, 0).getDate()) / 7);
-  let h = `<div class="mh"><span>${y}年${m + 1}月</span></div><div class="dow">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = (S.ws + i) % 7; return `<div class="${d === 0 ? 'sun' : d === 6 ? 'sat' : ''}">${WD[d]}</div>`; }).join('')}</div>`;
+  let h = dowRow();
   for (let w = 0; w < nw; w++) h += week(new Date(y, m, 1 - off + w * 7), m);
   return h;
 }
@@ -247,11 +250,10 @@ function go(n) { let [y, m] = ym; m += n; if (m < 0) { m = 11; y--; } if (m > 11
 
 function calView(M) {
   const [y, m] = ym, h = S.mode === 'h';
-  const bar = `<div class="mh stk">${h ? '<button id="pv" aria-label="前の月">◀</button>' : ''}<button id="tdy">今日</button>${h ? '<button id="nx" aria-label="次の月">▶</button>' : ''}</div>`;
-  const mk = i => { const d = new Date(y, m + i, 1); return `<div data-o="${i}">${month(d.getFullYear(), d.getMonth())}</div>`; };
   if (h) {
+    setHd(y, m);
     const p = k => { const d = new Date(y, m + k, 1); return `<div style="width:33.3333%;flex:none">${month(d.getFullYear(), d.getMonth())}</div>`; };
-    M.innerHTML = bar + `<div id="vp" style="overflow:hidden;touch-action:pan-y"><div id="trk" style="display:flex;width:300%;transform:translateX(-33.3333%);will-change:transform">${p(-1)}${p(0)}${p(1)}</div></div>`;
+    M.innerHTML = `<div id="vp" style="overflow:hidden;touch-action:pan-y"><div id="trk" style="display:flex;width:300%;transform:translateX(-33.3333%);will-change:transform">${p(-1)}${p(0)}${p(1)}</div></div>`;
     const vp = $('#vp'), trk = $('#trk'); let x0 = 0, y0 = 0, dx = 0, md = 0, t0 = 0;
     const to = (pct, dir) => { trk.dataset.b = 1; trk.style.transition = 'transform .28s cubic-bezier(.25,.8,.25,1)'; trk.style.transform = `translateX(${pct}%)`; setTimeout(() => { if (dir) go(dir); else { trk.dataset.b = ''; trk.style.transition = 'none'; } }, 290); };
     vp.ontouchstart = e => { if (trk.dataset.b) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; md = 0; t0 = Date.now(); trk.style.transition = 'none'; };
@@ -260,13 +262,29 @@ function calView(M) {
     const slide = d => { if (!trk.dataset.b) to(d > 0 ? -66.6667 : 0, d); };
     $('#pv').onclick = () => slide(-1); $('#nx').onclick = () => slide(1);
   } else {
-    M.innerHTML = bar + '<div id="vt">' + Array.from({ length: VB - VA + 1 }, (_, i) => mk(VA + i)).join('') + '</div>';
-    if (VT === null) { const el = M.querySelector('[data-o="0"]'); M.scrollTop = el.getBoundingClientRect().top - M.getBoundingClientRect().top + M.scrollTop - 30; } else M.scrollTop = VT;
-    let busy = 0;
+    /* 縦表示: 週を途切れなく並べる（月のまたぎで同じ週が2回出ない）。月名は上のヘッダーに、スクロール位置に合わせて表示 */
+    if (VT === null || !vAnc) { vAnc = wkStart(new Date(y, m, 1)); VT = null; }
+    const build = (a, b) => { let t = ''; for (let i = a; i <= b; i++) t += week(addD(vAnc, 7 * i), 0, true); return t; };
+    M.innerHTML = dowRow(' stk') + '<div id="vt">' + build(VA, VB) + '</div>';
+    const dowH = M.querySelector('.dow').offsetHeight;
+    setHd(y, m);
+    const upd = () => {
+      const top = M.getBoundingClientRect().top + dowH + 30, w = [...$('#vt').children].find(c => c.getBoundingClientRect().bottom > top);
+      if (!w) return;
+      const d = addD(P(w.dataset.ws), 6); curM = [d.getFullYear(), d.getMonth()]; setHd(d.getFullYear(), d.getMonth());
+    };
+    if (VT === null) { const el = M.querySelector(`.wk[data-ws="${fmt(vAnc)}"]`); M.scrollTop = el.getBoundingClientRect().top - M.getBoundingClientRect().top + M.scrollTop - dowH; } else M.scrollTop = VT;
+    VT = M.scrollTop; upd();
+    let raf = 0;
     M.onscroll = () => {
-      VT = M.scrollTop; if (busy) return; const vt = $('#vt');
-      if (M.scrollTop < 400) { busy = 1; const hh = M.scrollHeight; let s = ''; for (let i = 1; i <= 3; i++) s = mk(VA - i) + s; vt.insertAdjacentHTML('afterbegin', s); VA -= 3; M.scrollTop += M.scrollHeight - hh; VT = M.scrollTop; busy = 0; }
-      else if (M.scrollHeight - M.scrollTop - M.clientHeight < 400) { busy = 1; let s = ''; for (let i = 1; i <= 3; i++) s += mk(VB + i); vt.insertAdjacentHTML('beforeend', s); VB += 3; busy = 0; }
+      VT = M.scrollTop;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0; const vt = $('#vt'); if (!vt) return;
+        if (M.scrollTop < 500) { const hh = M.scrollHeight; vt.insertAdjacentHTML('afterbegin', build(VA - 12, VA - 1)); VA -= 12; M.scrollTop += M.scrollHeight - hh; VT = M.scrollTop; }
+        else if (M.scrollHeight - M.scrollTop - M.clientHeight < 500) { vt.insertAdjacentHTML('beforeend', build(VB + 1, VB + 12)); VB += 12; }
+        upd();
+      });
     };
   }
   $('#tdy').onclick = () => { ym = [today.getFullYear(), today.getMonth()]; S.sel = fmt(today); vr(); render(); };
@@ -482,8 +500,9 @@ function welcome() {
 /* ===== 全体 ===== */
 function render() {
   VEc = null; drawPanel(); document.body.style.zoom = S.zoom;
-  const t = $('#ttl'); if (document.activeElement !== t) t.value = S.title;
   const ic = S.tab === 'cal';
+  $('#pv').style.display = $('#nx').style.display = (ic && S.mode === 'h') ? '' : 'none'; $('#tdy').style.display = ic ? '' : 'none';
+  if (!ic) $('#hd').textContent = S.tab === 'list' ? 'つぶやき' : '設定';
   $('#sb').style.display = (ic || S.tab === 'list') ? '' : 'none'; $('#md').style.display = ic ? '' : 'none';
   $('#md').textContent = S.mode === 'h' ? '縦' : '横';
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === S.tab));
@@ -501,11 +520,10 @@ function onShow() {
   if (S.room) { if (stopWatch) flush(); else startSync(); }
 }
 function init() {
-  $('#ttl').onchange = e => { S.title = e.target.value.trim() || '共通カレンダー'; e.target.value = S.title; save(); queue('meta', 'main', { title: true }); };
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; bq = ''; vr(); render(); });
   $('#fab').onclick = () => edit(null, S.sel);
   $('#sb').onclick = () => { if (S.tab === 'list') toggleBS(); else searchSheet(); };
-  $('#md').onclick = () => { S.mode = S.mode === 'h' ? 'v' : 'h'; vr(); render(); };
+  $('#md').onclick = () => { if (S.mode === 'v' && curM) ym = curM; S.mode = S.mode === 'h' ? 'v' : 'h'; vr(); render(); };
   $('#sh').onclick = e => { if (e.target.id === 'sh') cl(); };
   addEventListener('pagehide', saveNow);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); else onShow(); });
