@@ -13,14 +13,14 @@ const link = s => esc(s).replace(/https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<]
 const colr = v => /^#[0-9a-f]{3,8}$/i.test(v || '') ? v : '#8e8e93';
 const KEY = 'kyotsu-cal-v1', MAXL = 4, WD = '日月火水木金土';
 const SW = ['#0a84ff', '#30b050', '#ff9f0a', '#ff3b30', '#bf5af2', '#ff2d92', '#8e8e93', '#5ac8fa'], TW = ['#ffffff', '#000000'];
-const CN = { cals: 'cals', ev: 'events', posts: 'posts' };
+const CN = { cals: 'cals', ev: 'events', posts: 'posts', todo: 'todos', tb: 'tbooks' };
 let today = new Date();
 
 /* ===== 状態（localStorageから即読み込み） ===== */
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
 S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, ws: 0, fills: {}, dp: true, uid: '', name: '', asked: false,
-  room: '', members: {}, cals: [], ev: [], posts: [], outbox: [] }, S || {});
+  room: '', members: {}, cals: [], ev: [], posts: [], todo: [], tb: [], tfold: {}, tbi: '', tview: 'tree', outbox: [] }, S || {});
 if (!S.uid) S.uid = rid();
 if (!S.sel) S.sel = fmt(today);
 if (!S.cals.length && !S.room) S.cals.push({ id: rid(), name: '予定', color: '#0a84ff', tc: '#ffffff', owner: S.uid, perm: 'view' });
@@ -32,10 +32,10 @@ let VA = -10, VB = 45, VT = null, vAnc = null, curM = null, LT = {}, VEc = null,
 const vr = () => { VA = -10; VB = 45; VT = null; vAnc = null; };
 
 const nm = u => u === S.uid ? (S.name || '自分') : ((S.members[u] && S.members[u].name) || '相手');
-const cal = id => S.cals.find(c => c.id === id);
+const cal = id => id === '__todo' ? { id: '__todo', name: 'やること', color: '#8e6bff', tc: '#ffffff', owner: S.uid, perm: 'view' } : S.cals.find(c => c.id === id);
 const editable = () => S.cals.filter(c => c.owner === S.uid || c.perm === 'edit');
 const vis = e => { const c = cal(e.cal); return !!c && /^\d{4}-\d\d-\d\d$/.test(e.d || '') && (c.owner === S.uid || c.perm !== 'hide'); };
-const VE = () => VEc || (VEc = S.ev.filter(vis));
+const VE = () => VEc || (VEc = S.ev.filter(vis).concat(todoEvents()));
 
 /* ===== 祝日・六曜 ===== */
 const HC = {};
@@ -130,12 +130,12 @@ function queue(op, col, id, data) {
 function upsert(col, obj) {
   const i = S[col].findIndex(x => x.id === obj.id);
   if (i < 0) S[col].push(obj); else S[col][i] = obj;
-  if (col === 'ev') VEc = null;
+  if (col === 'ev' || col === 'todo') VEc = null;
   queue('set', col, obj.id, obj); save();
 }
 function remove(col, id) {
   S[col] = S[col].filter(x => x.id !== id);
-  if (col === 'ev') { VEc = null; delete S.fills[id]; }
+  if (col === 'ev' || col === 'todo') VEc = null; if (col === 'ev') delete S.fills[id];
   queue('del', col, id); save();
 }
 async function flush() {
@@ -240,7 +240,7 @@ function drawPanel() {
       return `<div class="di" data-i="${esc(e.id)}"><i class="bar" style="background:${colr(c.color)}"></i><span class="tm">${tm}</span><b>${esc(e.t)}</b></div>`;
     }).join('') || '<div class="di sub">予定はありません（ダブルタップで追加）</div>') : '');
   $('#dt').onclick = () => { S.dp = !open; save(); drawPanel(); };
-  dp.querySelectorAll('.di[data-i]').forEach(x => x.onclick = () => edit(x.dataset.i));
+  dp.querySelectorAll('.di[data-i]').forEach(x => x.onclick = () => { const i = x.dataset.i; if (i.startsWith('t_')) openTodoFromCal(i.slice(2)); else edit(i); });
 }
 function selDay(ds) {
   S.sel = ds; if (S.dp === false) S.dp = true; document.querySelectorAll('#main .bgc').forEach(b => b.classList.toggle('sel', b.dataset.d === ds)); save(); drawPanel();
@@ -368,6 +368,7 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rj) => setTimeou
 const errText = e => !e ? '' : e.message === 'timeout' ? '接続できませんでした。通信状況を確認してください。' : /permission/i.test(e.code || e.message) ? '権限エラーです。Firestoreのルール（firestore.rules）を設定したか確認してください。' : '接続エラー: ' + (e.code || e.message);
 function uploadAll() {
   S.cals.forEach(c => queue('set', 'cals', c.id, c)); S.ev.forEach(e => queue('set', 'ev', e.id, e)); S.posts.forEach(p => queue('set', 'posts', p.id, p));
+  S.tb.forEach(b => queue('set', 'tb', b.id, b)); S.todo.forEach(t => queue('set', 'todo', t.id, t));
 }
 async function createRoom() {
   const b = $('#rc'); b.textContent = '作成中…';
@@ -427,7 +428,7 @@ function edit(id, d) {
   }
   if (!e) return;
   const c = cal(e.cal) || opts[0], ro = !(c.owner === S.uid || c.perm === 'edit'), dis = ro ? 'disabled' : '', list = ro ? [c] : opts;
-  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${e.isNew ? '予定を追加' : ro ? '予定（閲覧のみ）' : '予定を編集'}</b><button id="ok" ${dis}>保存</button></div>
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${e.isNew ? '予定を追加' : ro ? '予定（閲覧のみ）' : '予定を編集'}</b><button id="ok">保存</button></div>
 <input class="w" id="f-t" placeholder="タイトル" value="${esc(e.t)}" ${dis}>
 <div class="row"><span>終日</span><input type="checkbox" id="f-ad" ${!e.isNew && !e.s && !e.e ? 'checked' : ''} ${dis}></div>
 ${!e.isNew && c.owner !== S.uid ? `<div class="row"><span>塗りつぶして表示</span><input type="checkbox" id="f-fl" ${S.fills[e.id] ? 'checked' : ''}></div><div class="sub" style="padding:4px 2px 0">相手の予定の見え方を、自分の画面だけ変えられます（相手の画面には影響しません）。</div>` : ''}
@@ -440,7 +441,9 @@ ${!e.isNew && e.by ? `<div class="sub">作成: ${esc(nm(e.by))}</div>` : ''}${!e
   $('#x').onclick = cl;
   const adj = () => document.querySelectorAll('#pn .tp').forEach(x => { x.style.display = $('#f-ad').checked ? 'none' : ''; });
   $('#f-ad').onchange = adj; adj();
-  if ($('#f-fl')) $('#f-fl').onchange = ev => { if (ev.target.checked) S.fills[e.id] = true; else delete S.fills[e.id]; save(); render(); };
+  let fillV = !!S.fills[e.id];
+  if ($('#f-fl')) $('#f-fl').onchange = ev => { fillV = ev.target.checked; };
+  const applyFill = () => { if (!$('#f-fl')) return; if (fillV) S.fills[e.id] = true; else delete S.fills[e.id]; save(); };
   ['f-sh', 'f-sm'].forEach(id => $('#' + id).addEventListener('change', () => {
     if ($('#f-ad').checked) return;
     const a = tv('f-s'); if ($('#f-d').value !== $('#f-ed').value) return;
@@ -450,11 +453,12 @@ ${!e.isNew && e.by ? `<div class="sub">作成: ${esc(nm(e.by))}</div>` : ''}${!e
   }));
   $('#f-d').onchange = () => { if ($('#f-ed').value < $('#f-d').value) $('#f-ed').value = $('#f-d').value; };
   $('#ok').onclick = () => {
+    if (ro) { applyFill(); cl(); render(); return; }
     const t = $('#f-t').value.trim(); if (!t) return;
     let dd = $('#f-d').value, ed = $('#f-ed').value || dd, ad = $('#f-ad').checked, s = ad ? '' : tv('f-s'), en = ad ? '' : tv('f-e');
     if (!dd) return; if (ed < dd) ed = dd; if (ed === dd && s && en && en < s) en = s;
     const o = Object.assign({}, e, { t, d: dd, ed, s, e: en, rep: $('#f-r').value, cal: $('#f-c').value, memo: $('#f-m').value }); delete o.isNew;
-    upsert('ev', o); cl(); render();
+    applyFill(); upsert('ev', o); cl(); render();
   };
   if ($('#dl')) $('#dl').onclick = () => { remove('ev', e.id); cl(); render(); };
 }
@@ -497,21 +501,187 @@ function welcome() {
   $('#wl').onclick = cl;
 }
 
+/* ===== やること（大項目 › 中項目 › 小項目） ===== */
+const vd = s => /^\d{4}-\d\d-\d\d$/.test(s || '') ? s : '';
+const tdays = d => Math.round((P(d) - P(fmt(today))) / 864e5);
+const tmd = d => { const x = P(d); return `${x.getMonth() + 1}/${x.getDate()}(${WD[x.getDay()]})`; };
+const dcls = n => n <= 0 ? 'late' : n <= 3 ? 'hot' : n <= 7 ? 'warn' : n <= 30 ? 'cool' : 'none';
+const tkids = id => S.todo.filter(x => x.p === id).sort((a, b) => (a.ord || 0) - (b.ord || 0));
+const tops = bk => S.todo.filter(x => x.bk === bk && x.lv === 0).sort((a, b) => (a.ord || 0) - (b.ord || 0));
+const curBook = () => S.tb.find(b => b.id === S.tbi) || S.tb.slice().sort((a, b) => (a.ord || 0) - (b.ord || 0))[0] || null;
+const tsm = x => x.lv === 0 ? tkids(x.id).flatMap(m => tkids(m.id)) : x.lv === 1 ? tkids(x.id) : [];
+const tfind = id => S.todo.find(x => x.id === id);
+const tdesc = id => tkids(id).flatMap(k => [k.id].concat(tdesc(k.id)));
+const tDueN = () => S.todo.filter(x => x.lv === 2 && x.cb && !x.done && vd(x.due) && tdays(x.due) <= 3).length;
+const todoEvents = () => S.todo.filter(x => x.lv === 2 && x.cal && vd(x.due) && !(x.cb && x.done)).map(x => ({ id: 't_' + x.id, t: x.t, d: x.due, ed: x.due, s: '', e: '', cal: '__todo', rep: 'none', memo: x.memo || '', by: '' }));
+function tst(i) {
+  if (i.cb && i.done) return ['ok', '完了'];
+  if (!vd(i.due)) return ['none', ''];
+  const n = tdays(i.due);
+  return [dcls(n), n < 0 ? `${-n}日すぎてます` : n === 0 ? '今日です！' : `あと${n}日`];
+}
+function thead(x) {
+  const c = tsm(x).filter(s => s.cb), d = c.filter(s => s.done).length, n = c.length, fin = n > 0 && d === n, dt = vd(x.due), gc = fin ? 'ok' : dt ? dcls(tdays(dt)) : 'none', open = !S.tfold[x.id];
+  return `<div class="th" data-t="${esc(x.id)}"><span class="tchev">${open ? '▾' : '▸'}</span>${x.lv === 0 ? `<span class="tic">${esc(x.ic || '📁')}</span>` : ''}<span class="ttt">${esc(x.t)}${dt ? `<span class="tgl t-${gc}">${tmd(dt)}</span>` : ''}</span>${n ? `<span class="tcnt">${d}/${n}</span>` : ''}${fin ? '<span class="tg s-ok">完了</span>' : ''}<button class="tib" data-ed="${esc(x.id)}" aria-label="編集">✎</button>${x.lv < 2 ? `<button class="tib tpl" data-a="${esc(x.id)}" aria-label="追加">＋</button>` : ''}</div>`;
+}
+function tleaf(i) {
+  const [c, l] = tst(i), u = /^https?:\/\//.test(i.url || '') ? i.url : '';
+  return `<div class="tlf ${i.cb && i.done ? 'done' : ''}">${i.cb ? `<button class="tcb ${i.done ? 'on' : ''}" data-c="${esc(i.id)}" aria-label="達成">${i.done ? '✓' : ''}</button>` : '<span class="tms">◆</span>'}<span class="ttt" data-e="${esc(i.id)}">${esc(i.t)}</span>${i.memo ? '<span class="tmini">📝</span>' : ''}${u ? `<a class="tmini" href="${esc(u)}" target="_blank" rel="noopener">🔗</a>` : ''}${i.cal ? '<span class="tmini">📅</span>' : ''}${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`;
+}
+function tnode(x) {
+  if (x.lv === 2) return tleaf(x);
+  const c = tsm(x).filter(s => s.cb), d = c.filter(s => s.done).length, n = c.length, kids = tkids(x.id);
+  return `<div class="${x.lv === 0 ? 'tcard' : 'tmid'}">${thead(x)}${x.lv === 0 ? `<div class="tbar tpg"><i style="width:${n ? d / n * 100 : 0}%"></i></div>` : ''}${S.tfold[x.id] ? '' : `<div class="tkids">${kids.length ? kids.map(tnode).join('') : '<div class="tnote">まだ項目がありません。＋で追加できます</div>'}</div>`}</div>`;
+}
+function tSummary(b) {
+  const l = tops(b.id).flatMap(tsm).filter(x => x.cb), dn = l.filter(x => x.done).length, c = { late: 0, hot: 0, warn: 0 };
+  l.forEach(x => { const s = tst(x)[0]; if (c[s] !== undefined) c[s]++; });
+  return `<div class="tcard"><div style="display:flex;justify-content:space-between;font-weight:700"><span>全体の進み具合</span><span>${dn}/${l.length}</span></div><div class="tbar" style="margin-top:6px"><i style="width:${l.length ? dn / l.length * 100 : 0}%"></i></div><div class="tsum"><span class="tg s-late">期限切れ ${c.late}</span><span class="tg s-hot">3日以内 ${c.hot}</span><span class="tg s-warn">7日以内 ${c.warn}</span><span class="tg s-ok">完了 ${dn}</span></div></div>`;
+}
+function tAgenda(b) {
+  const L = [];
+  tops(b.id).forEach(t => {
+    if (vd(t.due)) L.push({ t: t.t, d: t.due, p: '', x: t, par: 1 });
+    tkids(t.id).forEach(m => {
+      if (vd(m.due)) L.push({ t: m.t, d: m.due, p: t.t, x: m, par: 1 });
+      tkids(m.id).forEach(s => { if (vd(s.due)) L.push({ t: s.t, d: s.due, p: t.t + ' › ' + m.t, x: s }); });
+    });
+  });
+  if (!L.length) return '<div class="tnote">期限のある項目がまだありません</div>';
+  L.sort((a, b) => a.d.localeCompare(b.d) || (b.par ? 1 : 0) - (a.par ? 1 : 0));
+  let h = '', m = '';
+  L.forEach(e => {
+    const dd = P(e.d), k = `${dd.getFullYear()}年${dd.getMonth() + 1}月`;
+    if (k !== m) { m = k; h += `<div class="tmh">${k}</div>`; }
+    const s = e.par ? null : tst(e.x);
+    h += `<div class="tai" data-e="${esc(e.x.id)}"><div class="tdd">${dd.getDate()}<small>${WD[dd.getDay()]}</small></div><div class="tmm">${e.par || e.x.cb ? '' : '◆ '}${esc(e.t)}<small>${esc(e.p)}</small></div>${s && s[1] ? `<span class="tg s-${s[0]}">${esc(s[1])}</span>` : ''}</div>`;
+  });
+  return h;
+}
+function tGantt(b) {
+  const rows = [], dts = [];
+  tops(b.id).forEach(t => tkids(t.id).forEach(m => {
+    const l = tkids(m.id).filter(k => vd(k.due)), all = l.map(k => k.due).concat(vd(m.due) ? [m.due] : []);
+    if (all.length) { rows.push([t, m, l, all]); all.forEach(d => dts.push(P(d))); }
+  }));
+  if (!rows.length) return '<div class="tnote">期限のある項目がまだありません</div>';
+  const a = new Date(Math.min(P(fmt(today)), ...dts)); a.setDate(1);
+  const z = new Date(Math.max(...dts)); z.setMonth(z.getMonth() + 1, 1);
+  const tot = z - a, ms = [];
+  for (let d = new Date(a); d < z; d.setMonth(d.getMonth() + 1)) ms.push(new Date(d));
+  const x = d => ((P(d) - a) / tot * 100).toFixed(2) + '%', col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
+  return `<div class="tgt"><div class="tgi"><div class="tgm">${ms.map(m => `<span>${m.getMonth() + 1}月</span>`).join('')}</div>${rows.map(([t, m, l, all]) => {
+    const srt = all.slice().sort(), lo = srt[0], hi = srt[srt.length - 1];
+    return `<div class="tgr"><div class="tgl2">${esc(m.t)}<small>${esc(t.t)}</small></div><div class="tgc"><div class="tgb" style="left:${x(lo)};width:calc(${x(hi)} - ${x(lo)})"></div>${l.map(k => `<div class="tgd" style="left:${x(k.due)};background:${col[tst(k)[0]]}"></div>`).join('')}</div></div>`;
+  }).join('')}<div class="ttoday" style="left:calc(104px + (100% - 104px)*${((P(fmt(today)) - a) / tot).toFixed(4)})"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div>`;
+}
+function todoView(M) {
+  const bs = S.tb.slice().sort((a, b) => (a.ord || 0) - (b.ord || 0)), b = curBook();
+  let h = `<div class="tbooks">${bs.map(k => `<button class="tbk ${b && k.id === b.id ? 'on' : ''}" data-b="${esc(k.id)}">${esc(k.n)}${b && k.id === b.id ? ' ✎' : ''}</button>`).join('')}<button class="tbk add" data-nb="1">＋ 編を追加</button></div>`;
+  if (!b) h += `<div class="tcard" style="text-align:center;padding:26px"><div style="font-size:34px">🌱</div><div style="font-weight:700;margin:6px 0">まだ編がありません</div><div class="tnote">結婚編の雛形から作ると、顔合わせ・入籍・手続き・結婚式の項目が入った状態で始められます。あとから自由に編集・削除できます。</div><button class="tg s-cool tbtn" data-tpl="1">結婚編を雛形から作る</button> <button class="tg s-none tbtn" data-nb="1">空の編を作る</button></div>`;
+  else {
+    const v = S.tview || 'tree';
+    h += `<div class="tseg">${[['tree', 'ツリー'], ['list', '期限順'], ['gantt', '年表']].map(x => `<button class="${v === x[0] ? 'on' : ''}" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>` + tSummary(b);
+    if (v === 'tree') h += `<div class="tleg"><span class="tmini">色の見方：</span><span class="tg s-late">期限切れ・今日</span><span class="tg s-hot">3日以内</span><span class="tg s-warn">7日以内</span><span class="tg s-cool">30日以内</span><span class="tg s-ok">完了</span></div>` + tops(b.id).map(tnode).join('') + `<button class="tcard tadd" data-addbig="1">＋ 大項目を追加</button>`;
+    else if (v === 'list') h += tAgenda(b); else h += tGantt(b);
+  }
+  M.innerHTML = h;
+  M.onclick = e => {
+    if (e.target.closest('a')) return;
+    const g = q => e.target.closest(q); let x, i;
+    if (x = g('[data-b]')) { const k = S.tb.find(y => y.id === x.dataset.b), c = curBook(); if (k && c && k.id === c.id) bookSheet(k); else if (k) { S.tbi = k.id; save(); render(); } }
+    else if (g('[data-nb]')) bookSheet(null);
+    else if (g('[data-tpl]')) makeTemplate();
+    else if (x = g('[data-v]')) { S.tview = x.dataset.v; save(); render(); }
+    else if (x = g('[data-c]')) { i = tfind(x.dataset.c); if (i) { upsert('todo', Object.assign({}, i, { done: !i.done })); render(); } }
+    else if (x = g('[data-a]')) { i = tfind(x.dataset.a); if (i) { if (S.tfold[i.id]) { delete S.tfold[i.id]; save(); } todoSheet(null, i.lv + 1, i); } }
+    else if (x = g('[data-ed]') || g('[data-e]')) { i = tfind(x.dataset.ed || x.dataset.e); if (i) todoSheet(i); }
+    else if (x = g('[data-t]')) { const id = x.dataset.t; if (S.tfold[id]) delete S.tfold[id]; else S.tfold[id] = 1; save(); render(); }
+    else if (g('[data-addbig]')) todoSheet(null, 0, null);
+  };
+}
+const TICS = ['🤝', '💍', '📋', '🎉', '🏠', '👶', '🏫', '📁'];
+function todoSheet(x, lv, parent) {
+  const isNew = !x, b = curBook(); if (isNew && !b) return;
+  const o = x ? Object.assign({}, x) : { id: rid(), bk: b.id, p: parent ? parent.id : '', lv, t: '', due: '', cb: lv === 2, done: false, memo: '', url: '', ic: '📁', ord: Date.now(), cal: false };
+  const L = o.lv, nm = ['大項目', '中項目', '小項目'][L]; let ic = o.ic || '📁', big = false, cbv = !!o.cb, calv = !!o.cal;
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${nm}を${isNew ? '追加' : '編集'}</b><button id="ok">保存</button></div>
+<input class="w" id="td-t" placeholder="タイトル" value="${esc(o.t)}" maxlength="60">
+${L === 0 ? `<div class="tics">${TICS.map(c => `<button class="tibtn ${c === ic ? 'on' : ''}" data-i="${c}">${c}</button>`).join('')}</div>` : ''}
+<div class="row"><span>期限（任意）</span><span class="two"><input type="date" id="td-d" value="${esc(vd(o.due))}"><button id="td-dc">なし</button></span></div>
+${L === 2 ? `<div class="row"><span>達成チェックを付ける</span><button class="tsw ${cbv ? 'on' : ''}" id="td-cb" aria-label="達成チェック"></button></div><div class="sub">オフにすると◆の印だけになります（入籍日や挙式日など）</div><div class="row"><span>カレンダーにも表示</span><button class="tsw ${calv ? 'on' : ''}" id="td-cal" aria-label="カレンダー表示"></button></div><div class="sub">オンにすると、期限の日がカレンダーに終日の予定として出ます</div>` : `<div class="sub" style="padding:6px 0">${nm}の進み具合は、中の小項目のチェックから自動で計算されます</div>`}
+<div class="row" style="border:0"><span>メモ</span><button id="td-big">⤢ 大きくする</button></div><textarea id="td-m" rows="2" placeholder="メモ">${esc(o.memo)}</textarea>
+<input class="w" id="td-u" placeholder="URL（タップで開けます）" value="${esc(o.url)}" style="margin-top:8px">
+${isNew ? '' : `<div class="row"><span><button id="td-up">▲ 上へ</button>　<button id="td-dn">▼ 下へ</button></span><button id="td-dl" style="color:#ff3b30">削除</button></div>`}`);
+  $('#x').onclick = cl; $('#td-dc').onclick = () => { $('#td-d').value = ''; };
+  document.querySelectorAll('.tibtn').forEach(bn => bn.onclick = () => { ic = bn.dataset.i; document.querySelectorAll('.tibtn').forEach(z => z.classList.toggle('on', z === bn)); });
+  if (L === 2) { $('#td-cb').onclick = e => { cbv = !cbv; e.currentTarget.classList.toggle('on', cbv); }; $('#td-cal').onclick = e => { calv = !calv; e.currentTarget.classList.toggle('on', calv); }; }
+  $('#td-big').onclick = e => { big = !big; $('#td-m').classList.toggle('tbig', big); $('#td-m').rows = big ? 10 : 2; e.currentTarget.textContent = big ? '⤡ 小さくする' : '⤢ 大きくする'; };
+  $('#ok').onclick = () => {
+    const t = $('#td-t').value.trim(); if (!t) return;
+    Object.assign(o, { t, due: $('#td-d').value || '', memo: $('#td-m').value, url: $('#td-u').value.trim() });
+    if (L === 0) o.ic = ic;
+    if (L === 2) { o.cb = cbv; o.cal = calv; if (!o.cb) o.done = false; }
+    upsert('todo', o); cl(); render();
+  };
+  if (!isNew) {
+    const mv = s => {
+      const sb = L === 0 ? tops(o.bk) : tkids(o.p), k = sb.findIndex(y => y.id === o.id), j = k + s; if (k < 0 || j < 0 || j >= sb.length) return;
+      const a = sb[k], c2 = sb[j], oa = a.ord || 0, oc = c2.ord || 0;
+      upsert('todo', Object.assign({}, a, { ord: oc === oa ? oc + s : oc })); upsert('todo', Object.assign({}, c2, { ord: oa })); cl(); render();
+    };
+    $('#td-up').onclick = () => mv(-1); $('#td-dn').onclick = () => mv(1);
+    $('#td-dl').onclick = e => {
+      const ids = tdesc(o.id), bn = e.currentTarget;
+      if (!bn.dataset.arm) { bn.dataset.arm = 1; bn.textContent = ids.length ? `中の${ids.length}件も消えます。もう一度タップ` : 'もう一度タップで削除'; return; }
+      ids.forEach(id => remove('todo', id)); remove('todo', o.id); cl(); render();
+    };
+  }
+}
+function bookSheet(b) {
+  const isNew = !b;
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${isNew ? '編を追加' : '編を編集'}</b><button id="ok">保存</button></div><input class="w" id="bk-n" placeholder="編の名前（例：出産編）" value="${esc(b ? b.n : '')}" maxlength="20">${isNew ? '<div class="sub" style="padding:6px 0">空の状態から始まります。あとで大項目を追加していきます</div>' : '<div class="row"><span></span><button id="bk-dl" style="color:#ff3b30">この編を削除</button></div>'}`);
+  $('#x').onclick = cl;
+  $('#ok').onclick = () => {
+    const n = $('#bk-n').value.trim(); if (!n) return;
+    const o = b ? Object.assign({}, b, { n }) : { id: rid(), n, ord: Date.now() };
+    upsert('tb', o); S.tbi = o.id; cl(); render();
+  };
+  if (!isNew) $('#bk-dl').onclick = e => {
+    const bn = e.currentTarget;
+    if (!bn.dataset.arm) { bn.dataset.arm = 1; bn.textContent = '編の中身も消えます。もう一度タップ'; return; }
+    S.todo.filter(x => x.bk === b.id).forEach(x => remove('todo', x.id)); remove('tb', b.id); S.tbi = ''; cl(); render();
+  };
+}
+function makeTemplate() {
+  const bid = rid(), base = Date.now(); let k = 0;
+  upsert('tb', { id: bid, n: '結婚編', ord: base }); S.tbi = bid;
+  const add = (lv, p, t, o) => { const id = rid(); upsert('todo', Object.assign({ id, bk: bid, p: p || '', lv, t, due: '', cb: lv === 2, done: false, memo: '', url: '', ic: '📁', ord: base + (++k), cal: false }, o || {})); return id; };
+  [['🤝', '顔合わせ・ごあいさつ', [['顔合わせ', [['日程を決める'], ['お店を予約する'], ['手土産を用意する'], ['当日', 1]]]]],
+   ['💍', '入籍', [['準備', [['戸籍謄本を取る'], ['婚姻届を入手する'], ['証人2名にお願いする']]], ['提出', [['入籍日（婚姻届を出す）', 1]]]]],
+   ['📋', '結婚後の手続き', [['役所', [['住所・世帯の届出'], ['健康保険・扶養の手続き']]], ['名義変更', [['運転免許証'], ['銀行・カード'], ['保険・パスポート']]]]],
+   ['🎉', '結婚式', [['会場', [['見学を予約する'], ['日程を決める']]], ['招待', [['ゲストリスト'], ['招待状を発送する']]], ['当日', [['結婚式', 1]]]]]
+  ].forEach(([ic, t, ms]) => { const a = add(0, '', t, { ic }); ms.forEach(([mt, ss]) => { const m = add(1, a, mt); ss.forEach(([st, nc]) => add(2, m, st, nc ? { cb: false } : {})); }); });
+  render();
+}
+function openTodoFromCal(id) { const x = tfind(id); S.tab = 'todo'; if (x) S.tbi = x.bk; cl(); render(); if (x) todoSheet(x); }
+
 /* ===== 全体 ===== */
 function render() {
   VEc = null; drawPanel(); document.body.style.zoom = S.zoom;
   const ic = S.tab === 'cal';
   $('#pv').style.display = $('#nx').style.display = (ic && S.mode === 'h') ? '' : 'none'; $('#tdy').style.display = ic ? '' : 'none';
-  if (!ic) $('#hd').textContent = S.tab === 'list' ? 'つぶやき' : '設定';
+  if (!ic) $('#hd').textContent = { list: 'つぶやき', todo: 'やること', set: '設定' }[S.tab];
+  const nb = tDueN(), bd = $('#tbd'); bd.textContent = nb || ''; bd.style.display = nb ? '' : 'none';
   $('#sb').style.display = (ic || S.tab === 'list') ? '' : 'none'; $('#md').style.display = ic ? '' : 'none';
   $('#md').textContent = S.mode === 'h' ? '縦' : '横';
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === S.tab));
   $('#fab').style.display = ic ? '' : 'none';
   setSt();
-  const M = $('#main'); M.ontouchstart = M.ontouchend = M.onclick = M.onscroll = null;
+  const M = $('#main'); M.ontouchstart = M.ontouchend = M.onclick = M.onscroll = null; M.className = 'main' + (S.tab === 'todo' ? ' td' : '');
   M.style.display = S.tab === 'list' ? 'flex' : ''; M.style.flexDirection = 'column';
   if (lastTab !== S.tab) { M.scrollTop = 0; lastTab = S.tab; }
-  if (ic) calView(M); else if (S.tab === 'list') boardView(M); else settingsView(M);
+  if (ic) calView(M); else if (S.tab === 'list') boardView(M); else if (S.tab === 'todo') todoView(M); else settingsView(M);
   save();
 }
 function onShow() {
