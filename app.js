@@ -508,30 +508,35 @@ const tmd = d => { const x = P(d); return `${x.getMonth() + 1}/${x.getDate()}(${
 const dcls = n => n <= 0 ? 'late' : n <= 3 ? 'hot' : n <= 7 ? 'warn' : n <= 30 ? 'cool' : 'none';
 const tkids = id => S.todo.filter(x => x.p === id).sort((a, b) => (a.ord || 0) - (b.ord || 0));
 const tops = bk => S.todo.filter(x => x.bk === bk && x.lv === 0).sort((a, b) => (a.ord || 0) - (b.ord || 0));
-const curBook = () => S.tb.find(b => b.id === S.tbi) || S.tb.slice().sort((a, b) => (a.ord || 0) - (b.ord || 0))[0] || null;
+const bkOk = b => !b.owner || b.owner === S.uid || b.perm !== 'hide';
+const bkEd = b => !b.owner || b.owner === S.uid || b.perm === 'edit';
+const vbooks = () => S.tb.filter(bkOk).sort((a, b) => (a.ord || 0) - (b.ord || 0));
+const curBook = () => vbooks().find(b => b.id === S.tbi) || vbooks()[0] || null;
+const tbOf = x => S.tb.find(b => b.id === x.bk);
+const tvis = x => { const b = tbOf(x); return !!b && bkOk(b); };
 const tsm = x => x.lv === 0 ? tkids(x.id).flatMap(m => tkids(m.id)) : x.lv === 1 ? tkids(x.id) : [];
 const tfind = id => S.todo.find(x => x.id === id);
 const tdesc = id => tkids(id).flatMap(k => [k.id].concat(tdesc(k.id)));
-const tDueN = () => S.todo.filter(x => x.lv === 2 && x.cb && !x.done && vd(x.due) && tdays(x.due) <= 3).length;
-const todoEvents = () => S.todo.filter(x => x.lv === 2 && x.cal && vd(x.due) && !(x.cb && x.done)).map(x => ({ id: 't_' + x.id, t: x.t, d: x.due, ed: x.due, s: '', e: '', cal: '__todo', rep: 'none', memo: x.memo || '', by: '' }));
+const tDueN = () => S.todo.filter(x => x.lv === 2 && x.cb && !x.done && vd(x.due) && tdays(x.due) <= 3 && tvis(x)).length;
+const todoEvents = () => S.todo.filter(x => x.lv === 2 && x.cal && vd(x.due) && !(x.cb && x.done) && tvis(x)).map(x => ({ id: 't_' + x.id, t: x.t, d: x.due, ed: x.due, s: '', e: '', cal: '__todo', rep: 'none', memo: x.memo || '', by: '' }));
 function tst(i) {
   if (i.cb && i.done) return ['ok', '完了'];
   if (!vd(i.due)) return ['none', ''];
   const n = tdays(i.due);
   return [dcls(n), n < 0 ? `${-n}日すぎてます` : n === 0 ? '今日です！' : `あと${n}日`];
 }
-function thead(x) {
+function thead(x, ed) {
   const c = tsm(x).filter(s => s.cb), d = c.filter(s => s.done).length, n = c.length, fin = n > 0 && d === n, dt = vd(x.due), gc = fin ? 'ok' : dt ? dcls(tdays(dt)) : 'none', open = !S.tfold[x.id];
-  return `<div class="th" data-t="${esc(x.id)}"><span class="tchev">${open ? '▾' : '▸'}</span>${x.lv === 0 ? `<span class="tic">${esc(x.ic || '📁')}</span>` : ''}<span class="ttt">${esc(x.t)}${dt ? `<span class="tgl t-${gc}">${tmd(dt)}</span>` : ''}</span>${n ? `<span class="tcnt">${d}/${n}</span>` : ''}${fin ? '<span class="tg s-ok">完了</span>' : ''}<button class="tib" data-ed="${esc(x.id)}" aria-label="編集">✎</button>${x.lv < 2 ? `<button class="tib tpl" data-a="${esc(x.id)}" aria-label="追加">＋</button>` : ''}</div>`;
+  return `<div class="th" data-t="${esc(x.id)}"><span class="tchev">${open ? '▾' : '▸'}</span>${x.lv === 0 ? `<span class="tic">${esc(x.ic || '📁')}</span>` : ''}<span class="ttt">${esc(x.t)}${dt ? `<span class="tgl t-${gc}">${tmd(dt)}</span>` : ''}</span>${n ? `<span class="tcnt">${d}/${n}</span>` : ''}${fin ? '<span class="tg s-ok">完了</span>' : ''}${ed ? `<button class="tib" data-ed="${esc(x.id)}" aria-label="編集">✎</button>${x.lv < 2 ? `<button class="tib tpl" data-a="${esc(x.id)}" aria-label="追加">＋</button>` : ''}` : ''}</div>`;
 }
-function tleaf(i) {
+function tleaf(i, ed) {
   const [c, l] = tst(i), u = /^https?:\/\//.test(i.url || '') ? i.url : '';
-  return `<div class="tlf ${i.cb && i.done ? 'done' : ''}">${i.cb ? `<button class="tcb ${i.done ? 'on' : ''}" data-c="${esc(i.id)}" aria-label="達成">${i.done ? '✓' : ''}</button>` : '<span class="tms">◆</span>'}<span class="ttt" data-e="${esc(i.id)}">${esc(i.t)}</span>${i.memo ? '<span class="tmini">📝</span>' : ''}${u ? `<a class="tmini" href="${esc(u)}" target="_blank" rel="noopener">🔗</a>` : ''}${i.cal ? '<span class="tmini">📅</span>' : ''}${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`;
+  return `<div class="tlf ${i.cb && i.done ? 'done' : ''}">${i.cb ? (ed ? `<button class="tcb ${i.done ? 'on' : ''}" data-c="${esc(i.id)}" aria-label="達成">${i.done ? '✓' : ''}</button>` : `<span class="tcb ${i.done ? 'on' : ''}" style="opacity:.6">${i.done ? '✓' : ''}</span>`) : '<span class="tms">◆</span>'}<span class="ttt" data-e="${esc(i.id)}">${esc(i.t)}</span>${i.memo ? '<span class="tmini">📝</span>' : ''}${u ? `<a class="tmini" href="${esc(u)}" target="_blank" rel="noopener">🔗</a>` : ''}${i.cal ? '<span class="tmini">📅</span>' : ''}${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`;
 }
-function tnode(x) {
-  if (x.lv === 2) return tleaf(x);
+function tnode(x, ed) {
+  if (x.lv === 2) return tleaf(x, ed);
   const c = tsm(x).filter(s => s.cb), d = c.filter(s => s.done).length, n = c.length, kids = tkids(x.id);
-  return `<div class="${x.lv === 0 ? 'tcard' : 'tmid'}">${thead(x)}${x.lv === 0 ? `<div class="tbar tpg"><i style="width:${n ? d / n * 100 : 0}%"></i></div>` : ''}${S.tfold[x.id] ? '' : `<div class="tkids">${kids.length ? kids.map(tnode).join('') : '<div class="tnote">まだ項目がありません。＋で追加できます</div>'}</div>`}</div>`;
+  return `<div class="${x.lv === 0 ? 'tcard' : 'tmid'}">${thead(x, ed)}${x.lv === 0 ? `<div class="tbar tpg"><i style="width:${n ? d / n * 100 : 0}%"></i></div>` : ''}${S.tfold[x.id] ? '' : `<div class="tkids">${kids.length ? kids.map(k => tnode(k, ed)).join('') : '<div class="tnote">まだ項目がありません。＋で追加できます</div>'}</div>`}</div>`;
 }
 function tSummary(b) {
   const l = tops(b.id).flatMap(tsm).filter(x => x.cb), dn = l.filter(x => x.done).length, c = { late: 0, hot: 0, warn: 0 };
@@ -558,65 +563,71 @@ function tAgenda(b) {
   });
   return h;
 }
-function tGantt(b) {
-  const rows = [], dts = [];
-  tops(b.id).forEach(t => tkids(t.id).forEach(m => {
-    const l = tkids(m.id).filter(k => vd(k.due)), all = l.map(k => k.due).concat(vd(m.due) ? [m.due] : []);
-    if (all.length) { rows.push([t, m, l, all]); all.forEach(d => dts.push(P(d))); }
-  }));
-  if (!rows.length) return '<div class="tnote">期限のある項目がまだありません</div>';
+const BC = ['#6b7cff', '#f2711c', '#34b27b', '#bf5af2', '#ff2d92', '#0aa5c9'];
+function tGantt() {
+  const grp = [], dts = [];
+  vbooks().forEach((b, bi) => {
+    const rs = [];
+    tops(b.id).forEach(t => tkids(t.id).forEach(m => {
+      const l = tkids(m.id).filter(k => vd(k.due)), all = l.map(k => k.due).concat(vd(m.due) ? [m.due] : []);
+      if (all.length) { rs.push([t, m, l, all]); all.forEach(d => dts.push(P(d))); }
+    }));
+    if (rs.length) grp.push([b, rs, bi]);
+  });
+  if (!grp.length) return '<div class="tnote">期限のある項目がまだありません</div>';
   const a = new Date(Math.min(P(fmt(today)), ...dts)); a.setDate(1);
   const z = new Date(Math.max(...dts)); z.setMonth(z.getMonth() + 1, 1);
   const tot = z - a, ms = [];
   for (let d = new Date(a); d < z; d.setMonth(d.getMonth() + 1)) ms.push(new Date(d));
   const x = d => ((P(d) - a) / tot * 100).toFixed(2) + '%', col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
-  return `<div class="tgt"><div class="tgi"><div class="tgm">${ms.map(m => `<span>${m.getMonth() + 1}月</span>`).join('')}</div>${rows.map(([t, m, l, all]) => {
+  return `<div class="tgt"><div class="tgi"><div class="tgm">${ms.map(m => `<span>${m.getMonth() + 1}月</span>`).join('')}</div>${grp.map(([b, rs, bi]) => `<div class="tgr tgh"><div class="tgl2" style="color:${BC[bi % 6]};font-weight:700">${esc(b.n)}</div><div class="tgc"></div></div>` + rs.map(([t, m, l, all]) => {
     const srt = all.slice().sort(), lo = srt[0], hi = srt[srt.length - 1];
-    return `<div class="tgr"><div class="tgl2">${esc(m.t)}<small>${esc(t.t)}</small></div><div class="tgc"><div class="tgb" style="left:${x(lo)};width:calc(${x(hi)} - ${x(lo)})"></div>${l.map(k => `<div class="tgd" style="left:${x(k.due)};background:${col[tst(k)[0]]}"></div>`).join('')}</div></div>`;
-  }).join('')}<div class="ttoday" style="left:calc(104px + (100% - 104px)*${((P(fmt(today)) - a) / tot).toFixed(4)})"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div>`;
+    return `<div class="tgr"><div class="tgl2">${esc(m.t)}<small>${esc(t.t)}</small></div><div class="tgc"><div class="tgb" style="left:${x(lo)};width:calc(${x(hi)} - ${x(lo)});background:${BC[bi % 6]}"></div>${l.map(k => `<div class="tgd" style="left:${x(k.due)};background:${col[tst(k)[0]]}"></div>`).join('')}</div></div>`;
+  }).join('')).join('')}<div class="ttoday" style="left:calc(104px + (100% - 104px)*${((P(fmt(today)) - a) / tot).toFixed(4)})"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div>`;
 }
 function todoView(M) {
-  const bs = S.tb.slice().sort((a, b) => (a.ord || 0) - (b.ord || 0)), b = curBook();
-  let h = `<div class="tbooks">${bs.map(k => `<button class="tbk ${b && k.id === b.id ? 'on' : ''}" data-b="${esc(k.id)}">${esc(k.n)}${b && k.id === b.id ? ' ✎' : ''}</button>`).join('')}<button class="tbk add" data-nb="1">＋ 編を追加</button></div>`;
+  const bs = vbooks(), b = curBook(), ed = b ? bkEd(b) : false;
+  let h = `<div class="tbooks">${bs.map(k => `<button class="tbk ${b && k.id === b.id ? 'on' : ''}" data-b="${esc(k.id)}">${esc(k.n)}${bkEd(k) ? '' : ' 🔒'}${b && k.id === b.id && (!k.owner || k.owner === S.uid) ? ' ✎' : ''}</button>`).join('')}<button class="tbk add" data-nb="1">＋ 編を追加</button></div>`;
   if (!b) h += `<div class="tcard" style="text-align:center;padding:26px"><div style="font-size:34px">🌱</div><div style="font-weight:700;margin:6px 0">まだ編がありません</div><div class="tnote">結婚編の雛形から作ると、顔合わせ・入籍・手続き・結婚式の項目が入った状態で始められます。あとから自由に編集・削除できます。</div><button class="tg s-cool tbtn" data-tpl="1">結婚編を雛形から作る</button> <button class="tg s-none tbtn" data-nb="1">空の編を作る</button></div>`;
   else {
     const v = S.tview || 'tree';
-    h += `<div class="tseg">${[['tree', 'ツリー'], ['list', '期限順'], ['gantt', '年表']].map(x => `<button class="${v === x[0] ? 'on' : ''}" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>` + tSummary(b);
-    if (v === 'tree') h += `<div class="tleg"><span class="tmini">色の見方：</span><span class="tg s-late">期限切れ・今日</span><span class="tg s-hot">3日以内</span><span class="tg s-warn">7日以内</span><span class="tg s-cool">30日以内</span><span class="tg s-ok">完了</span></div>` + tops(b.id).map(tnode).join('') + `<button class="tcard tadd" data-addbig="1">＋ 大項目を追加</button>`;
-    else if (v === 'list') h += tAgenda(b); else h += tGantt(b);
+    h += `<div class="tseg">${[['tree', 'ツリー'], ['list', '期限順'], ['gantt', '年表']].map(x => `<button class="${v === x[0] ? 'on' : ''}" data-v="${x[0]}">${x[1]}</button>`).join('')}</div>` + (v === 'gantt' ? '' : tSummary(b)) + (ed ? '' : `<div class="tnote">🔒 この編は閲覧のみです${b.owner ? '（' + esc(nm(b.owner)) + 'さんの編）' : ''}</div>`);
+    if (v === 'tree') h += `<div class="tleg"><span class="tmini">色の見方：</span><span class="tg s-late">期限切れ・今日</span><span class="tg s-hot">3日以内</span><span class="tg s-warn">7日以内</span><span class="tg s-cool">30日以内</span><span class="tg s-ok">完了</span></div>` + tops(b.id).map(t => tnode(t, ed)).join('') + (ed ? `<button class="tcard tadd" data-addbig="1">＋ 大項目を追加</button>` : '');
+    else if (v === 'list') h += tAgenda(b); else h += tGantt();
   }
   M.innerHTML = h;
   M.onclick = e => {
     if (e.target.closest('a')) return;
     const g = q => e.target.closest(q); let x, i;
-    if (x = g('[data-b]')) { const k = S.tb.find(y => y.id === x.dataset.b), c = curBook(); if (k && c && k.id === c.id) bookSheet(k); else if (k) { S.tbi = k.id; save(); render(); } }
+    if (x = g('[data-b]')) { const k = S.tb.find(y => y.id === x.dataset.b), c = curBook(); if (k && c && k.id === c.id) { if (!k.owner || k.owner === S.uid) bookSheet(k); } else if (k) { S.tbi = k.id; save(); render(); } }
     else if (g('[data-nb]')) bookSheet(null);
     else if (g('[data-tpl]')) makeTemplate();
     else if (x = g('[data-v]')) { S.tview = x.dataset.v; save(); render(); }
-    else if (x = g('[data-c]')) { i = tfind(x.dataset.c); if (i) { upsert('todo', Object.assign({}, i, { done: !i.done })); render(); } }
-    else if (x = g('[data-a]')) { i = tfind(x.dataset.a); if (i) { if (S.tfold[i.id]) { delete S.tfold[i.id]; save(); } todoSheet(null, i.lv + 1, i); } }
+    else if (x = g('[data-c]')) { i = tfind(x.dataset.c); if (i && tbOf(i) && bkEd(tbOf(i))) { upsert('todo', Object.assign({}, i, { done: !i.done })); render(); } }
+    else if (x = g('[data-a]')) { i = tfind(x.dataset.a); if (i && tbOf(i) && bkEd(tbOf(i))) { if (S.tfold[i.id]) { delete S.tfold[i.id]; save(); } todoSheet(null, i.lv + 1, i); } }
     else if (x = g('[data-ed]') || g('[data-e]')) { i = tfind(x.dataset.ed || x.dataset.e); if (i) todoSheet(i); }
     else if (x = g('[data-t]')) { const id = x.dataset.t; if (S.tfold[id]) delete S.tfold[id]; else S.tfold[id] = 1; save(); render(); }
-    else if (g('[data-addbig]')) todoSheet(null, 0, null);
+    else if (g('[data-addbig]')) { if (b && bkEd(b)) todoSheet(null, 0, null); }
   };
 }
 const TICS = ['🤝', '💍', '📋', '🎉', '🏠', '👶', '🏫', '📁'];
 function todoSheet(x, lv, parent) {
-  const isNew = !x, b = curBook(); if (isNew && !b) return;
+  const isNew = !x, b = curBook(); if (isNew && (!b || !bkEd(b))) return;
   const o = x ? Object.assign({}, x) : { id: rid(), bk: b.id, p: parent ? parent.id : '', lv, t: '', due: '', cb: lv === 2, done: false, memo: '', url: '', ic: '📁', ord: Date.now(), cal: false };
-  const L = o.lv, nm = ['大項目', '中項目', '小項目'][L]; let ic = o.ic || '📁', big = false, cbv = !!o.cb, calv = !!o.cal;
-  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${nm}を${isNew ? '追加' : '編集'}</b><button id="ok">保存</button></div>
-<input class="w" id="td-t" placeholder="タイトル" value="${esc(o.t)}" maxlength="60">
-${L === 0 ? `<div class="tics">${TICS.map(c => `<button class="tibtn ${c === ic ? 'on' : ''}" data-i="${c}">${c}</button>`).join('')}</div>` : ''}
-<div class="row"><span>期限（任意）</span><span class="two"><input type="date" id="td-d" value="${esc(vd(o.due))}"><button id="td-dc">なし</button></span></div>
-${L === 2 ? `<div class="row"><span>達成チェックを付ける</span><button class="tsw ${cbv ? 'on' : ''}" id="td-cb" aria-label="達成チェック"></button></div><div class="sub">オフにすると◆の印だけになります（入籍日や挙式日など）</div><div class="row"><span>カレンダーにも表示</span><button class="tsw ${calv ? 'on' : ''}" id="td-cal" aria-label="カレンダー表示"></button></div><div class="sub">オンにすると、期限の日がカレンダーに終日の予定として出ます</div>` : `<div class="sub" style="padding:6px 0">${nm}の進み具合は、中の小項目のチェックから自動で計算されます</div>`}
-<div class="row" style="border:0"><span>メモ</span><button id="td-big">⤢ 大きくする</button></div><textarea id="td-m" rows="2" placeholder="メモ">${esc(o.memo)}</textarea>
-<input class="w" id="td-u" placeholder="URL（タップで開けます）" value="${esc(o.url)}" style="margin-top:8px">
-${isNew ? '' : `<div class="row"><span><button id="td-up">▲ 上へ</button>　<button id="td-dn">▼ 下へ</button></span><button id="td-dl" style="color:#ff3b30">削除</button></div>`}`);
+  const bk0 = tbOf(o) || b, ro = !isNew && !!bk0 && !bkEd(bk0), dis = ro ? 'disabled' : '', L = o.lv, nm = ['大項目', '中項目', '小項目'][L]; let ic = o.ic || '📁', big = false, cbv = !!o.cb, calv = !!o.cal;
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${nm}${ro ? '（閲覧のみ）' : 'を' + (isNew ? '追加' : '編集')}</b>${ro ? '<span></span>' : '<button id="ok">保存</button>'}</div>
+<input class="w" id="td-t" placeholder="タイトル" value="${esc(o.t)}" maxlength="60" ${dis}>
+${L === 0 ? `<div class="tics">${TICS.map(c => `<button class="tibtn ${c === ic ? 'on' : ''}" data-i="${c}" ${dis}>${c}</button>`).join('')}</div>` : ''}
+<div class="row"><span>期限（任意）</span><span class="two"><input type="date" id="td-d" value="${esc(vd(o.due))}" ${dis}><button id="td-dc" ${dis}>なし</button></span></div>
+${L === 2 ? `<div class="row"><span>達成チェックを付ける</span><button class="tsw ${cbv ? 'on' : ''}" id="td-cb" aria-label="達成チェック" ${dis}></button></div><div class="sub">オフにすると◆の印だけになります（入籍日や挙式日など）</div><div class="row"><span>カレンダーにも表示</span><button class="tsw ${calv ? 'on' : ''}" id="td-cal" aria-label="カレンダー表示" ${dis}></button></div><div class="sub">オンにすると、期限の日がカレンダーに終日の予定として出ます</div>` : `<div class="sub" style="padding:6px 0">${nm}の進み具合は、中の小項目のチェックから自動で計算されます</div>`}
+<div class="row" style="border:0"><span>メモ</span><button id="td-big">⤢ 大きくする</button></div><textarea id="td-m" rows="2" placeholder="メモ" ${dis}>${esc(o.memo)}</textarea>
+<input class="w" id="td-u" placeholder="URL（タップで開けます）" value="${esc(o.url)}" style="margin-top:8px" ${dis}>
+${isNew || ro ? '' : `<div class="row"><span><button id="td-up">▲ 上へ</button>　<button id="td-dn">▼ 下へ</button></span><button id="td-dl" style="color:#ff3b30">削除</button></div>`}`);
   $('#x').onclick = cl; $('#td-dc').onclick = () => { $('#td-d').value = ''; };
   document.querySelectorAll('.tibtn').forEach(bn => bn.onclick = () => { ic = bn.dataset.i; document.querySelectorAll('.tibtn').forEach(z => z.classList.toggle('on', z === bn)); });
   if (L === 2) { $('#td-cb').onclick = e => { cbv = !cbv; e.currentTarget.classList.toggle('on', cbv); }; $('#td-cal').onclick = e => { calv = !calv; e.currentTarget.classList.toggle('on', calv); }; }
   $('#td-big').onclick = e => { big = !big; $('#td-m').classList.toggle('tbig', big); $('#td-m').rows = big ? 10 : 2; e.currentTarget.textContent = big ? '⤡ 小さくする' : '⤢ 大きくする'; };
+  if (ro) return;
   $('#ok').onclick = () => {
     const t = $('#td-t').value.trim(); if (!t) return;
     Object.assign(o, { t, due: $('#td-d').value || '', memo: $('#td-m').value, url: $('#td-u').value.trim() });
@@ -640,11 +651,11 @@ ${isNew ? '' : `<div class="row"><span><button id="td-up">▲ 上へ</button>　
 }
 function bookSheet(b) {
   const isNew = !b;
-  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${isNew ? '編を追加' : '編を編集'}</b><button id="ok">保存</button></div><input class="w" id="bk-n" placeholder="編の名前（例：出産編）" value="${esc(b ? b.n : '')}" maxlength="20">${isNew ? '<div class="sub" style="padding:6px 0">空の状態から始まります。あとで大項目を追加していきます</div>' : '<div class="row"><span></span><button id="bk-dl" style="color:#ff3b30">この編を削除</button></div>'}`);
+  sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${isNew ? '編を追加' : '編を編集'}</b><button id="ok">保存</button></div><input class="w" id="bk-n" placeholder="編の名前（例：出産編）" value="${esc(b ? b.n : '')}" maxlength="20"><div class="row"><span>相手の権限</span><select id="bk-p">${[['hide', '非表示'], ['view', '閲覧のみ'], ['edit', '閲覧＆編集可']].map(o => `<option value="${o[0]}" ${(b && b.perm || 'edit') === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div><div class="sub">基本は二人で編集できます。編ごとに、相手に見せない・見るだけ、にも変えられます。</div>${isNew ? '<div class="sub" style="padding:6px 0">空の状態から始まります。あとで大項目を追加していきます</div>' : '<div class="row"><span></span><button id="bk-dl" style="color:#ff3b30">この編を削除</button></div>'}`);
   $('#x').onclick = cl;
   $('#ok').onclick = () => {
     const n = $('#bk-n').value.trim(); if (!n) return;
-    const o = b ? Object.assign({}, b, { n }) : { id: rid(), n, ord: Date.now() };
+    const o = b ? Object.assign({}, b, { n, owner: b.owner || S.uid, perm: $('#bk-p').value }) : { id: rid(), n, ord: Date.now(), owner: S.uid, perm: $('#bk-p').value };
     upsert('tb', o); S.tbi = o.id; cl(); render();
   };
   if (!isNew) $('#bk-dl').onclick = e => {
@@ -655,7 +666,7 @@ function bookSheet(b) {
 }
 function makeTemplate() {
   const bid = rid(), base = Date.now(); let k = 0;
-  upsert('tb', { id: bid, n: '結婚編', ord: base }); S.tbi = bid;
+  upsert('tb', { id: bid, n: '結婚編', ord: base, owner: S.uid, perm: 'edit' }); S.tbi = bid;
   const add = (lv, p, t, o) => { const id = rid(); upsert('todo', Object.assign({ id, bk: bid, p: p || '', lv, t, due: '', cb: lv === 2, done: false, memo: '', url: '', ic: '📁', ord: base + (++k), cal: false }, o || {})); return id; };
   [['🤝', '顔合わせ・ごあいさつ', [['顔合わせ', [['日程を決める'], ['お店を予約する'], ['手土産を用意する'], ['当日', 1]]]]],
    ['💍', '入籍', [['準備', [['戸籍謄本を取る'], ['婚姻届を入手する'], ['証人2名にお願いする']]], ['提出', [['入籍日（婚姻届を出す）', 1]]]]],
