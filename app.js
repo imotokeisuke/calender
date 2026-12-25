@@ -20,7 +20,7 @@ let today = new Date();
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
 S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, ws: 0, fills: {}, dp: true, uid: '', name: '', asked: false,
-  room: '', members: {}, cals: [], ev: [], posts: [], todo: [], tb: [], tfold: {}, tbi: '', tview: 'tree', ticx: [], outbox: [] }, S || {});
+  room: '', members: {}, cals: [], ev: [], posts: [], todo: [], tb: [], tfold: {}, tbi: '', tview: 'tree', tzv: 0, ticx: [], outbox: [] }, S || {});
 if (!S.uid) S.uid = rid();
 if (!S.sel) S.sel = fmt(today);
 if (!S.cals.length && !S.room) S.cals.push({ id: rid(), name: '予定', color: '#0a84ff', tc: '#ffffff', owner: S.uid, perm: 'view' });
@@ -526,8 +526,8 @@ function tst(i) {
   return [dcls(n), n < 0 ? `${-n}日すぎてます` : n === 0 ? '今日です！' : `あと${n}日`];
 }
 function thead(x, ed) {
-  const c = tsm(x).filter(s => s.cb), d = c.filter(s => s.done).length, n = c.length, fin = n > 0 && d === n, dt = vd(x.due), gc = fin ? 'ok' : dt ? dcls(tdays(dt)) : 'none', open = !S.tfold[x.id];
-  return `<div class="th" data-t="${esc(x.id)}"><span class="tchev">${open ? '▾' : '▸'}</span>${x.lv === 0 ? `<span class="tic">${esc(x.ic || '📁')}</span>` : ''}<span class="ttt">${esc(x.t)}${dt ? `<span class="tgl t-${gc}">${tmd(dt)}</span>` : ''}</span>${n ? `<span class="tcnt">${d}/${n}</span>` : ''}${fin ? '<span class="tg s-ok">完了</span>' : ''}${ed ? `<button class="tib" data-ed="${esc(x.id)}" aria-label="編集">✎</button>${x.lv < 2 ? `<button class="tib tpl" data-a="${esc(x.id)}" aria-label="追加">＋</button>` : ''}` : ''}</div>`;
+  const c = tsm(x).filter(s => s.cb), d = c.filter(s => s.done).length, n = c.length, fin = n > 0 && d === n, dt = vd(x.due), st0 = x.lv === 0 ? vd(x.st) : '', gc = fin ? 'ok' : dt ? dcls(tdays(dt)) : 'none', open = !S.tfold[x.id];
+  return `<div class="th" data-t="${esc(x.id)}"><span class="tchev">${open ? '▾' : '▸'}</span>${x.lv === 0 ? `<span class="tic">${esc(x.ic || '📁')}</span>` : ''}<span class="ttt">${esc(x.t)}${dt || st0 ? `<span class="tgl t-${gc}">${st0 ? tmd(st0) + '〜' : ''}${dt ? tmd(dt) : ''}</span>` : ''}</span>${n ? `<span class="tcnt">${d}/${n}</span>` : ''}${fin ? '<span class="tg s-ok">完了</span>' : ''}${ed ? `<button class="tib" data-ed="${esc(x.id)}" aria-label="編集">✎</button>${x.lv < 2 ? `<button class="tib tpl" data-a="${esc(x.id)}" aria-label="追加">＋</button>` : ''}` : ''}</div>`;
 }
 function tleaf(i, ed) {
   const [c, l] = tst(i), u = /^https?:\/\//.test(i.url || '') ? i.url : '';
@@ -564,36 +564,45 @@ function tAgenda(b) {
   return h;
 }
 const BC = ['#6b7cff', '#f2711c', '#34b27b', '#bf5af2', '#ff2d92', '#0aa5c9'];
+const TZ = [30, 60, 90, 180, 365, 0], TZL = { 30: '1か月', 60: '2か月', 90: '3か月', 180: '半年', 365: '1年', 0: 'すべて' };
 function tGantt() {
-  const grp = [], dts = [];
+  const grp = [], dts = [], W = Math.max(220, Math.min(window.innerWidth || 390, 430) - 24 - 104 - 40), vis = S.tzv || 0;
+  const rep = m => vd(m.due) || (tkids(m.id).map(k => k.due).filter(vd).sort().pop() || '');
   vbooks().forEach((b, bi) => {
     const rs = [];
     tops(b.id).forEach(t => {
-      const ms = [];
-      tkids(t.id).forEach(m => {
-        const l = tkids(m.id).filter(k => vd(k.due)), all = l.map(k => k.due).concat(vd(m.due) ? [m.due] : []).sort();
-        if (all.length) { ms.push({ m, l, lo: all[0], hi: all[all.length - 1] }); all.forEach(d => dts.push(P(d))); }
-      });
-      if (ms.length) rs.push([t, ms]);
+      const pts = [];
+      tkids(t.id).forEach(m => { const d = rep(m); if (d) { const sm = tkids(m.id).filter(k => k.cb); pts.push({ m, d, fin: sm.length > 0 && sm.every(k => k.done) }); } });
+      const ds = pts.map(p => p.d).sort(), l0 = vd(t.st) || ds[0] || vd(t.due), h0 = vd(t.due) || ds[ds.length - 1] || vd(t.st);
+      if (!l0) return;
+      const lo = l0 <= h0 ? l0 : h0, hi = l0 <= h0 ? h0 : l0;
+      [lo, hi].concat(ds).forEach(d => dts.push(P(d)));
+      rs.push({ t, pts, lo, hi, dv: !(vd(t.st) || vd(t.due)) });
     });
     if (rs.length) grp.push([b, rs, bi]);
   });
-  if (!grp.length) return '<div class="tnote">期限のある項目がまだありません</div>';
+  const zi = Math.max(0, TZ.indexOf(vis));
+  const ctl = `<div class="tzm"><button data-z="-1" ${zi <= 0 ? 'disabled' : ''}>－ 範囲を縮める</button><span>表示範囲：${TZL[TZ[zi]]}</span><button data-z="1" ${zi >= TZ.length - 1 ? 'disabled' : ''}>範囲を広げる ＋</button></div>`;
+  if (!grp.length) return ctl + '<div class="tnote">期限のある項目がまだありません。大項目に実施期間（開始日・終了日）を入れると、ここに表示されます</div>';
   const a = new Date(Math.min(P(fmt(today)), ...dts)); a.setDate(1);
-  const z = new Date(Math.max(...dts)); z.setMonth(z.getMonth() + 1, 1);
-  const tot = z - a, ms2 = [], W = 446;
-  for (let d = new Date(a); d < z; d.setMonth(d.getMonth() + 1)) ms2.push(new Date(d));
-  const xp = d => (P(d) - a) / tot * 100, col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
-  const mhead = ms2.map(m => { const n = new Date(m.getFullYear(), m.getMonth() + 1, 1) - m; return `<span style="flex:${Math.round(n / 864e5)}">${m.getMonth() + 1}月</span>`; }).join('');
-  return `<div class="tgt"><div class="tgi"><div class="tgm">${mhead}</div>${grp.map(([b, rs, bi]) => `<div class="tgr tgh"><div class="tgl2" style="color:${BC[bi % 6]};font-weight:700">${esc(b.n)}</div><div class="tgc"></div></div>` + rs.map(([t, ms]) => {
-    const lanes = [];
-    ms.sort((p, q) => p.lo.localeCompare(q.lo)).forEach(it => { const s0 = xp(it.lo), e0 = Math.max(xp(it.hi), s0 + (it.m.t.length * 11 + 10) / W * 100); let k = lanes.findIndex(v => v < s0 - .5); if (k < 0) k = lanes.length; lanes[k] = e0; it.k = k; it.s = s0; it.e = Math.max(xp(it.hi), s0); });
-    const h = lanes.length * 38 + 8, c = BC[bi % 6];
-    return `<div class="tgr" style="height:${h}px"><div class="tgl2">${esc(t.ic || '')} ${esc(t.t)}</div><div class="tgc">${ms.map(it => {
-      const y = it.k * 38 + 4;
-      return `<button class="tgtx" data-g="${esc(it.m.id)}" style="left:${it.s.toFixed(2)}%;top:${y}px">${esc(it.m.t)}</button><div class="tgb" data-g="${esc(it.m.id)}" style="left:${it.s.toFixed(2)}%;width:${Math.max(it.e - it.s, 0).toFixed(2)}%;top:${y + 20}px;background:${c}"></div>${it.l.map(k => `<button class="tgd" data-g="${esc(k.id)}" aria-label="${esc(k.t)}" style="left:${xp(k.due).toFixed(2)}%;top:${y + 17}px;background:${col[tst(k)[0]]}"></button>`).join('')}`;
+  let z = new Date(Math.max(...dts)); z.setMonth(z.getMonth() + 1, 1);
+  if (vis && z - a < vis * 864e5) { z = new Date(a.getTime() + vis * 864e5); z.setMonth(z.getMonth() + 1, 1); }
+  const span = Math.round((z - a) / 864e5), ppd = vis ? W / vis : W / span, tw = Math.max(W, Math.ceil(span * ppd));
+  const xp = d => (P(d) - a) / 864e5 * ppd, col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
+  let mh = '';
+  for (let m = new Date(a); m < z; m.setMonth(m.getMonth() + 1)) { const n = Math.round((new Date(m.getFullYear(), m.getMonth() + 1, 1) - m) / 864e5); mh += `<span style="left:${((m - a) / 864e5 * ppd).toFixed(1)}px;width:${(n * ppd).toFixed(1)}px">${m.getFullYear() !== a.getFullYear() || m.getMonth() === 0 || m.getTime() === a.getTime() ? m.getFullYear() + '年' : ''}${m.getMonth() + 1}月</span>`; }
+  if (ppd >= 6) for (let d = new Date(a); d < z; d = addD(d, 1)) if ([1, 8, 15, 22].includes(d.getDate())) mh += `<i class="tgtick" style="left:${((d - a) / 864e5 * ppd).toFixed(1)}px">${d.getDate()}</i>`;
+  const sl = vis ? Math.max(0, 104 + xp(fmt(today)) - 190) : 0;
+  const body = grp.map(([b, rs, bi]) => `<div class="tgr tgh"><div class="tgl2" style="color:${BC[bi % 6]};font-weight:700">${esc(b.n)}</div></div>` + rs.map(r => {
+    const c = BC[bi % 6], lanes = [], items = r.pts.slice().sort((p, q) => p.d.localeCompare(q.d)).map(p => ({ p, x: xp(p.d) }));
+    items.forEach(it => { const wd0 = it.p.m.t.length * 11 + 12; let k = lanes.findIndex(v => v < it.x - 8); if (k < 0) k = lanes.length; lanes[k] = it.x - 6 + wd0; it.k = k; });
+    const L = lanes.length, y0 = 6 + L * 17 + 12, h = y0 + 26, xl = xp(r.lo), xh = xp(r.hi), md0 = d => { const q = P(d); return `${q.getMonth() + 1}/${q.getDate()}`; };
+    return `<div class="tgr" style="height:${h}px"><div class="tgl2" data-g="${esc(r.t.id)}">${esc(r.t.ic || '')} ${esc(r.t.t)}</div><div class="tgc" style="width:${tw}px"><div class="tgb ${r.dv ? 'dv' : ''}" data-g="${esc(r.t.id)}" style="left:${xl.toFixed(1)}px;width:${Math.max(xh - xl, 2).toFixed(1)}px;top:${y0 - 2}px;background:${c}"></div><i class="tgcap" style="left:${xl.toFixed(1)}px;top:${y0 - 5}px;border-color:${c}"></i>${xh > xl ? `<i class="tgcap" style="left:${xh.toFixed(1)}px;top:${y0 - 5}px;border-color:${c}"></i>` : ''}<span class="tgdt" style="left:${xl.toFixed(1)}px;top:${y0 + 9}px">${md0(r.lo)}</span>${xh - xl > 30 ? `<span class="tgdt" style="left:${xh.toFixed(1)}px;top:${y0 + 9}px">${md0(r.hi)}</span>` : ''}${items.map(it => {
+      const m = it.p.m, ly = 4 + it.k * 17, cc = it.p.fin ? col.ok : col[dcls(tdays(it.p.d))];
+      return `<i class="tgst" style="left:${it.x.toFixed(1)}px;top:${ly + 15}px;height:${Math.max(y0 - ly - 22, 2)}px;background:${cc}"></i><button class="tgtx" data-g="${esc(m.id)}" style="left:${(it.x - 6).toFixed(1)}px;top:${ly}px">${esc(m.t)}</button><button class="tgd" data-g="${esc(m.id)}" aria-label="${esc(m.t)}" style="left:${it.x.toFixed(1)}px;top:${y0 - 7}px;background:${cc}"></button>`;
     }).join('')}</div></div>`;
-  }).join('')).join('')}<div class="ttoday" style="left:calc(104px + (100% - 174px)*${(xp(fmt(today)) / 100).toFixed(4)})"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div><div class="tnote">点や項目名をタップすると、内容が表示されます</div>`;
+  }).join('')).join('');
+  return ctl + `<div class="tgt" data-sl="${Math.round(sl)}"><div class="tgi" style="width:${104 + tw + 40}px"><div class="tgm" style="width:${tw}px">${mh}</div>${body}<div class="ttoday" style="left:${(104 + xp(fmt(today))).toFixed(1)}px"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div><div class="tnote">線は大項目の実施期間（開始日〜終了日）、点は中項目です。点や名前をタップすると内容が出ます</div>`;
 }
 function tInfo(id) {
   const x = tfind(id); if (!x) return;
@@ -604,7 +613,7 @@ function tInfo(id) {
     body = `<div class="sub">${esc([t && t.t, m && m.t].filter(Boolean).join(' › '))}</div><div class="row"><span>${dt ? tmd(dt) : '期限なし'}</span>${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`;
   } else {
     const ks = tkids(x.id), cs = ks.filter(k => k.cb), dn = cs.filter(k => k.done).length;
-    body = `<div class="sub">${x.lv === 1 ? '中項目' : '大項目'}${cs.length ? ` ・ ${dn}/${cs.length} 完了` : ''}${dt ? ` ・ ${tmd(dt)}` : ''}</div>` + ks.map(k => { const [c, l] = tst(k); return `<div class="row"><span>${k.cb ? (k.done ? '✅' : '⬜') : '◆'} ${esc(k.t)}${vd(k.due) ? `<span class="tgl t-none">${tmd(k.due)}</span>` : ''}</span>${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`; }).join('');
+    body = `<div class="sub">${x.lv === 1 ? '中項目' : '大項目'}${cs.length ? ` ・ ${dn}/${cs.length} 完了` : ''}${x.lv === 0 && (vd(x.st) || dt) ? ` ・ 実施期間 ${vd(x.st) ? tmd(x.st) : ''}〜${dt ? tmd(dt) : ''}` : dt ? ` ・ ${tmd(dt)}` : ''}</div>` + ks.map(k => { const [c, l] = tst(k); return `<div class="row"><span>${k.cb ? (k.done ? '✅' : '⬜') : '◆'} ${esc(k.t)}${vd(k.due) ? `<span class="tgl t-none">${tmd(k.due)}</span>` : ''}</span>${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`; }).join('');
   }
   sheet(`<div class="row" style="border:0"><button id="x">閉じる</button><b>${esc(x.t)}</b>${ed ? '<button id="tinf-e">編集する</button>' : '<span></span>'}</div>${body}${x.memo ? `<div class="sub" style="margin-top:10px">メモ</div><div style="white-space:pre-wrap;word-break:break-word;font-size:14px">${link(x.memo)}</div>` : ''}${u ? `<div style="margin-top:10px"><a href="${esc(u)}" target="_blank" rel="noopener">🔗 ${esc(u)}</a></div>` : ''}`);
   $('#x').onclick = cl; if (ed) $('#tinf-e').onclick = () => { cl(); todoSheet(x); };
@@ -620,6 +629,7 @@ function todoView(M) {
     else if (v === 'list') h += tAgenda(b); else h += tGantt();
   }
   M.innerHTML = h;
+  const gt = M.querySelector('.tgt'); if (gt && gt.dataset.sl) gt.scrollLeft = +gt.dataset.sl;
   M.onclick = e => {
     if (e.target.closest('a')) return;
     const g = q => e.target.closest(q); let x, i;
@@ -631,6 +641,7 @@ function todoView(M) {
     else if (x = g('[data-a]')) { i = tfind(x.dataset.a); if (i && tbOf(i) && bkEd(tbOf(i))) { if (S.tfold[i.id]) { delete S.tfold[i.id]; save(); } todoSheet(null, i.lv + 1, i); } }
     else if (x = g('[data-ed]') || g('[data-e]')) { i = tfind(x.dataset.ed || x.dataset.e); if (i) todoSheet(i); }
     else if (x = g('[data-t]')) { const id = x.dataset.t; if (S.tfold[id]) delete S.tfold[id]; else S.tfold[id] = 1; save(); render(); }
+    else if (x = g('[data-z]')) { const j = Math.min(TZ.length - 1, Math.max(0, TZ.indexOf(S.tzv || 0) + +x.dataset.z)); S.tzv = TZ[j]; save(); render(); }
     else if (x = g('[data-g]')) tInfo(x.dataset.g);
     else if (g('[data-addbig]')) { if (b && bkEd(b)) todoSheet(null, 0, null); }
   };
@@ -645,12 +656,12 @@ function todoSheet(x, lv, parent) {
   sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${nm}${ro ? '（閲覧のみ）' : 'を' + (isNew ? '追加' : '編集')}</b>${ro ? '<span></span>' : '<button id="ok">保存</button>'}</div>
 <input class="w" id="td-t" placeholder="タイトル" value="${esc(o.t)}" maxlength="60" ${dis}>
 ${L === 0 ? '<div class="tics" id="td-ics"></div><div class="two" id="td-icrow" style="display:none;padding-bottom:6px"><input id="td-icin" placeholder="絵文字を入力（例：🍼）" maxlength="12"><button id="td-icok">追加</button></div>' : ''}
-<div class="row"><span>期限（任意）</span><span class="two"><input type="date" id="td-d" value="${esc(vd(o.due))}" ${dis}><button id="td-dc" ${dis}>なし</button></span></div>
+${L === 0 ? `<div class="row"><span>実施期間：開始日</span><span class="two"><input type="date" id="td-st" value="${esc(vd(o.st))}" ${dis}><button id="td-stc" ${dis}>なし</button></span></div>` : ''}<div class="row"><span>${L === 0 ? '実施期間：終了日' : '期限（任意）'}</span><span class="two"><input type="date" id="td-d" value="${esc(vd(o.due))}" ${dis}><button id="td-dc" ${dis}>なし</button></span></div>${L === 0 ? '<div class="sub">年表では、開始日と終了日を線で結び、その間に中項目が並びます</div>' : L === 1 ? '<div class="sub">年表では、この日付の位置に表示されます（空のときは、小項目のいちばん遅い期限）</div>' : ''}
 ${L === 2 ? `<div class="row"><span>達成チェックを付ける</span><button class="tsw ${cbv ? 'on' : ''}" id="td-cb" aria-label="達成チェック" ${dis}></button></div><div class="sub">オフにすると◆の印だけになります（入籍日や挙式日など）</div><div class="row"><span>カレンダーにも表示</span><button class="tsw ${calv ? 'on' : ''}" id="td-cal" aria-label="カレンダー表示" ${dis}></button></div><div class="sub">オンにすると、期限の日がカレンダーに終日の予定として出ます</div>` : `<div class="sub" style="padding:6px 0">${nm}の進み具合は、中の小項目のチェックから自動で計算されます</div>`}
 <div class="row" style="border:0"><span>メモ</span><button id="td-big">⤢ 大きくする</button></div><textarea id="td-m" rows="2" placeholder="メモ" ${dis}>${esc(o.memo)}</textarea>
 <input class="w" id="td-u" placeholder="URL（タップで開けます）" value="${esc(o.url)}" style="margin-top:8px" ${dis}>
 ${isNew || ro ? '' : `<div class="row"><span><button id="td-up">▲ 上へ</button>　<button id="td-dn">▼ 下へ</button></span><button id="td-dl" style="color:#ff3b30">削除</button></div>`}`);
-  $('#x').onclick = cl; $('#td-dc').onclick = () => { $('#td-d').value = ''; };
+  $('#x').onclick = cl; $('#td-dc').onclick = () => { $('#td-d').value = ''; }; if (L === 0) $('#td-stc').onclick = () => { $('#td-st').value = ''; };
   if (L === 0) {
     let rmv = false;
     const draw = () => {
@@ -674,7 +685,7 @@ ${isNew || ro ? '' : `<div class="row"><span><button id="td-up">▲ 上へ</butt
   $('#ok').onclick = () => {
     const t = $('#td-t').value.trim(); if (!t) return;
     Object.assign(o, { t, due: $('#td-d').value || '', memo: $('#td-m').value, url: $('#td-u').value.trim() });
-    if (L === 0) o.ic = ic;
+    if (L === 0) { o.ic = ic; o.st = $('#td-st').value || ''; }
     if (L === 2) { o.cb = cbv; o.cal = calv; if (!o.cb) o.done = false; }
     upsert('todo', o); cl(); render();
   };
