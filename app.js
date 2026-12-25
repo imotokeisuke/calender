@@ -20,7 +20,7 @@ let today = new Date();
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
 S = Object.assign({ title: '共通カレンダー', mode: 'h', zoom: 1, tab: 'cal', sel: null, rk: true, step: 5, ws: 0, fills: {}, dp: true, uid: '', name: '', asked: false,
-  room: '', members: {}, cals: [], ev: [], posts: [], todo: [], tb: [], tfold: {}, tbi: '', tview: 'tree', outbox: [] }, S || {});
+  room: '', members: {}, cals: [], ev: [], posts: [], todo: [], tb: [], tfold: {}, tbi: '', tview: 'tree', ticx: [], outbox: [] }, S || {});
 if (!S.uid) S.uid = rid();
 if (!S.sel) S.sel = fmt(today);
 if (!S.cals.length && !S.room) S.cals.push({ id: rid(), name: '予定', color: '#0a84ff', tc: '#ffffff', owner: S.uid, perm: 'view' });
@@ -504,7 +504,7 @@ function welcome() {
 /* ===== やること（大項目 › 中項目 › 小項目） ===== */
 const vd = s => /^\d{4}-\d\d-\d\d$/.test(s || '') ? s : '';
 const tdays = d => Math.round((P(d) - P(fmt(today))) / 864e5);
-const tmd = d => { const x = P(d); return `${x.getMonth() + 1}/${x.getDate()}(${WD[x.getDay()]})`; };
+const tmd = d => { const x = P(d); return `${x.getFullYear()}/${x.getMonth() + 1}/${x.getDate()}(${WD[x.getDay()]})`; };
 const dcls = n => n <= 0 ? 'late' : n <= 3 ? 'hot' : n <= 7 ? 'warn' : n <= 30 ? 'cool' : 'none';
 const tkids = id => S.todo.filter(x => x.p === id).sort((a, b) => (a.ord || 0) - (b.ord || 0));
 const tops = bk => S.todo.filter(x => x.bk === bk && x.lv === 0).sort((a, b) => (a.ord || 0) - (b.ord || 0));
@@ -568,22 +568,46 @@ function tGantt() {
   const grp = [], dts = [];
   vbooks().forEach((b, bi) => {
     const rs = [];
-    tops(b.id).forEach(t => tkids(t.id).forEach(m => {
-      const l = tkids(m.id).filter(k => vd(k.due)), all = l.map(k => k.due).concat(vd(m.due) ? [m.due] : []);
-      if (all.length) { rs.push([t, m, l, all]); all.forEach(d => dts.push(P(d))); }
-    }));
+    tops(b.id).forEach(t => {
+      const ms = [];
+      tkids(t.id).forEach(m => {
+        const l = tkids(m.id).filter(k => vd(k.due)), all = l.map(k => k.due).concat(vd(m.due) ? [m.due] : []).sort();
+        if (all.length) { ms.push({ m, l, lo: all[0], hi: all[all.length - 1] }); all.forEach(d => dts.push(P(d))); }
+      });
+      if (ms.length) rs.push([t, ms]);
+    });
     if (rs.length) grp.push([b, rs, bi]);
   });
   if (!grp.length) return '<div class="tnote">期限のある項目がまだありません</div>';
   const a = new Date(Math.min(P(fmt(today)), ...dts)); a.setDate(1);
   const z = new Date(Math.max(...dts)); z.setMonth(z.getMonth() + 1, 1);
-  const tot = z - a, ms = [];
-  for (let d = new Date(a); d < z; d.setMonth(d.getMonth() + 1)) ms.push(new Date(d));
-  const x = d => ((P(d) - a) / tot * 100).toFixed(2) + '%', col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
-  return `<div class="tgt"><div class="tgi"><div class="tgm">${ms.map(m => `<span>${m.getMonth() + 1}月</span>`).join('')}</div>${grp.map(([b, rs, bi]) => `<div class="tgr tgh"><div class="tgl2" style="color:${BC[bi % 6]};font-weight:700">${esc(b.n)}</div><div class="tgc"></div></div>` + rs.map(([t, m, l, all]) => {
-    const srt = all.slice().sort(), lo = srt[0], hi = srt[srt.length - 1];
-    return `<div class="tgr"><div class="tgl2">${esc(m.t)}<small>${esc(t.t)}</small></div><div class="tgc"><div class="tgb" style="left:${x(lo)};width:calc(${x(hi)} - ${x(lo)});background:${BC[bi % 6]}"></div>${l.map(k => `<div class="tgd" style="left:${x(k.due)};background:${col[tst(k)[0]]}"></div>`).join('')}</div></div>`;
-  }).join('')).join('')}<div class="ttoday" style="left:calc(104px + (100% - 104px)*${((P(fmt(today)) - a) / tot).toFixed(4)})"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div>`;
+  const tot = z - a, ms2 = [], W = 446;
+  for (let d = new Date(a); d < z; d.setMonth(d.getMonth() + 1)) ms2.push(new Date(d));
+  const xp = d => (P(d) - a) / tot * 100, col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
+  const mhead = ms2.map(m => { const n = new Date(m.getFullYear(), m.getMonth() + 1, 1) - m; return `<span style="flex:${Math.round(n / 864e5)}">${m.getMonth() + 1}月</span>`; }).join('');
+  return `<div class="tgt"><div class="tgi"><div class="tgm">${mhead}</div>${grp.map(([b, rs, bi]) => `<div class="tgr tgh"><div class="tgl2" style="color:${BC[bi % 6]};font-weight:700">${esc(b.n)}</div><div class="tgc"></div></div>` + rs.map(([t, ms]) => {
+    const lanes = [];
+    ms.sort((p, q) => p.lo.localeCompare(q.lo)).forEach(it => { const s0 = xp(it.lo), e0 = Math.max(xp(it.hi), s0 + (it.m.t.length * 11 + 10) / W * 100); let k = lanes.findIndex(v => v < s0 - .5); if (k < 0) k = lanes.length; lanes[k] = e0; it.k = k; it.s = s0; it.e = Math.max(xp(it.hi), s0); });
+    const h = lanes.length * 38 + 8, c = BC[bi % 6];
+    return `<div class="tgr" style="height:${h}px"><div class="tgl2">${esc(t.ic || '')} ${esc(t.t)}</div><div class="tgc">${ms.map(it => {
+      const y = it.k * 38 + 4;
+      return `<button class="tgtx" data-g="${esc(it.m.id)}" style="left:${it.s.toFixed(2)}%;top:${y}px">${esc(it.m.t)}</button><div class="tgb" data-g="${esc(it.m.id)}" style="left:${it.s.toFixed(2)}%;width:${Math.max(it.e - it.s, 0).toFixed(2)}%;top:${y + 20}px;background:${c}"></div>${it.l.map(k => `<button class="tgd" data-g="${esc(k.id)}" aria-label="${esc(k.t)}" style="left:${xp(k.due).toFixed(2)}%;top:${y + 17}px;background:${col[tst(k)[0]]}"></button>`).join('')}`;
+    }).join('')}</div></div>`;
+  }).join('')).join('')}<div class="ttoday" style="left:calc(104px + (100% - 174px)*${(xp(fmt(today)) / 100).toFixed(4)})"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div><div class="tnote">点や項目名をタップすると、内容が表示されます</div>`;
+}
+function tInfo(id) {
+  const x = tfind(id); if (!x) return;
+  const bk = tbOf(x), ed = !!bk && bkEd(bk), dt = vd(x.due), u = /^https?:\/\//.test(x.url || '') ? x.url : '';
+  let body = '';
+  if (x.lv === 2) {
+    const m = tfind(x.p), t = m && tfind(m.p), [c, l] = tst(x);
+    body = `<div class="sub">${esc([t && t.t, m && m.t].filter(Boolean).join(' › '))}</div><div class="row"><span>${dt ? tmd(dt) : '期限なし'}</span>${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`;
+  } else {
+    const ks = tkids(x.id), cs = ks.filter(k => k.cb), dn = cs.filter(k => k.done).length;
+    body = `<div class="sub">${x.lv === 1 ? '中項目' : '大項目'}${cs.length ? ` ・ ${dn}/${cs.length} 完了` : ''}${dt ? ` ・ ${tmd(dt)}` : ''}</div>` + ks.map(k => { const [c, l] = tst(k); return `<div class="row"><span>${k.cb ? (k.done ? '✅' : '⬜') : '◆'} ${esc(k.t)}${vd(k.due) ? `<span class="tgl t-none">${tmd(k.due)}</span>` : ''}</span>${l ? `<span class="tg s-${c}">${esc(l)}</span>` : ''}</div>`; }).join('');
+  }
+  sheet(`<div class="row" style="border:0"><button id="x">閉じる</button><b>${esc(x.t)}</b>${ed ? '<button id="tinf-e">編集する</button>' : '<span></span>'}</div>${body}${x.memo ? `<div class="sub" style="margin-top:10px">メモ</div><div style="white-space:pre-wrap;word-break:break-word;font-size:14px">${link(x.memo)}</div>` : ''}${u ? `<div style="margin-top:10px"><a href="${esc(u)}" target="_blank" rel="noopener">🔗 ${esc(u)}</a></div>` : ''}`);
+  $('#x').onclick = cl; if (ed) $('#tinf-e').onclick = () => { cl(); todoSheet(x); };
 }
 function todoView(M) {
   const bs = vbooks(), b = curBook(), ed = b ? bkEd(b) : false;
@@ -607,24 +631,43 @@ function todoView(M) {
     else if (x = g('[data-a]')) { i = tfind(x.dataset.a); if (i && tbOf(i) && bkEd(tbOf(i))) { if (S.tfold[i.id]) { delete S.tfold[i.id]; save(); } todoSheet(null, i.lv + 1, i); } }
     else if (x = g('[data-ed]') || g('[data-e]')) { i = tfind(x.dataset.ed || x.dataset.e); if (i) todoSheet(i); }
     else if (x = g('[data-t]')) { const id = x.dataset.t; if (S.tfold[id]) delete S.tfold[id]; else S.tfold[id] = 1; save(); render(); }
+    else if (x = g('[data-g]')) tInfo(x.dataset.g);
     else if (g('[data-addbig]')) { if (b && bkEd(b)) todoSheet(null, 0, null); }
   };
 }
 const TICS = ['🤝', '💍', '📋', '🎉', '🏠', '👶', '🏫', '📁'];
+const tIcons = cur => [...new Set(TICS.concat(S.ticx || [], S.todo.map(x => x.ic).filter(c => c && c.length <= 12), cur ? [cur] : []))];
+const tFirst = v => { v = (v || '').trim(); if (!v) return ''; if (window.Intl && Intl.Segmenter) { const r = new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(v)[Symbol.iterator]().next(); return r.value ? r.value.segment : ''; } return Array.from(v)[0]; };
 function todoSheet(x, lv, parent) {
   const isNew = !x, b = curBook(); if (isNew && (!b || !bkEd(b))) return;
   const o = x ? Object.assign({}, x) : { id: rid(), bk: b.id, p: parent ? parent.id : '', lv, t: '', due: '', cb: lv === 2, done: false, memo: '', url: '', ic: '📁', ord: Date.now(), cal: false };
   const bk0 = tbOf(o) || b, ro = !isNew && !!bk0 && !bkEd(bk0), dis = ro ? 'disabled' : '', L = o.lv, nm = ['大項目', '中項目', '小項目'][L]; let ic = o.ic || '📁', big = false, cbv = !!o.cb, calv = !!o.cal;
   sheet(`<div class="row" style="border:0"><button id="x">キャンセル</button><b>${nm}${ro ? '（閲覧のみ）' : 'を' + (isNew ? '追加' : '編集')}</b>${ro ? '<span></span>' : '<button id="ok">保存</button>'}</div>
 <input class="w" id="td-t" placeholder="タイトル" value="${esc(o.t)}" maxlength="60" ${dis}>
-${L === 0 ? `<div class="tics">${TICS.map(c => `<button class="tibtn ${c === ic ? 'on' : ''}" data-i="${c}" ${dis}>${c}</button>`).join('')}</div>` : ''}
+${L === 0 ? '<div class="tics" id="td-ics"></div><div class="two" id="td-icrow" style="display:none;padding-bottom:6px"><input id="td-icin" placeholder="絵文字を入力（例：🍼）" maxlength="12"><button id="td-icok">追加</button></div>' : ''}
 <div class="row"><span>期限（任意）</span><span class="two"><input type="date" id="td-d" value="${esc(vd(o.due))}" ${dis}><button id="td-dc" ${dis}>なし</button></span></div>
 ${L === 2 ? `<div class="row"><span>達成チェックを付ける</span><button class="tsw ${cbv ? 'on' : ''}" id="td-cb" aria-label="達成チェック" ${dis}></button></div><div class="sub">オフにすると◆の印だけになります（入籍日や挙式日など）</div><div class="row"><span>カレンダーにも表示</span><button class="tsw ${calv ? 'on' : ''}" id="td-cal" aria-label="カレンダー表示" ${dis}></button></div><div class="sub">オンにすると、期限の日がカレンダーに終日の予定として出ます</div>` : `<div class="sub" style="padding:6px 0">${nm}の進み具合は、中の小項目のチェックから自動で計算されます</div>`}
 <div class="row" style="border:0"><span>メモ</span><button id="td-big">⤢ 大きくする</button></div><textarea id="td-m" rows="2" placeholder="メモ" ${dis}>${esc(o.memo)}</textarea>
 <input class="w" id="td-u" placeholder="URL（タップで開けます）" value="${esc(o.url)}" style="margin-top:8px" ${dis}>
 ${isNew || ro ? '' : `<div class="row"><span><button id="td-up">▲ 上へ</button>　<button id="td-dn">▼ 下へ</button></span><button id="td-dl" style="color:#ff3b30">削除</button></div>`}`);
   $('#x').onclick = cl; $('#td-dc').onclick = () => { $('#td-d').value = ''; };
-  document.querySelectorAll('.tibtn').forEach(bn => bn.onclick = () => { ic = bn.dataset.i; document.querySelectorAll('.tibtn').forEach(z => z.classList.toggle('on', z === bn)); });
+  if (L === 0) {
+    let rmv = false;
+    const draw = () => {
+      $('#td-ics').innerHTML = tIcons(ic).map(c => `<button class="tibtn ${c === ic ? 'on' : ''}" data-i="${esc(c)}" ${dis}>${esc(c)}${rmv && (S.ticx || []).includes(c) ? '<i class="tix">×</i>' : ''}</button>`).join('') + (ro ? '' : `<button class="tibtn" id="td-icadd" aria-label="アイコンを追加">＋</button><button class="tibtn tiny" id="td-icrm">${rmv ? '完了' : '整理'}</button>`);
+      $('#td-ics').querySelectorAll('[data-i]').forEach(bn => bn.onclick = () => {
+        const c = bn.dataset.i;
+        if (rmv) { if ((S.ticx || []).includes(c)) { S.ticx = S.ticx.filter(z => z !== c); save(); draw(); } } else { ic = c; draw(); }
+      });
+      if (!ro) { $('#td-icadd').onclick = () => { $('#td-icrow').style.display = ''; $('#td-icin').focus(); }; $('#td-icrm').onclick = () => { rmv = !rmv; draw(); }; }
+    };
+    draw();
+    if (!ro) $('#td-icok').onclick = () => {
+      const g = tFirst($('#td-icin').value); if (!g) return;
+      S.ticx = S.ticx || []; if (!TICS.includes(g) && !S.ticx.includes(g)) S.ticx.push(g);
+      ic = g; $('#td-icin').value = ''; $('#td-icrow').style.display = 'none'; save(); draw();
+    };
+  }
   if (L === 2) { $('#td-cb').onclick = e => { cbv = !cbv; e.currentTarget.classList.toggle('on', cbv); }; $('#td-cal').onclick = e => { calv = !calv; e.currentTarget.classList.toggle('on', calv); }; }
   $('#td-big').onclick = e => { big = !big; $('#td-m').classList.toggle('tbig', big); $('#td-m').rows = big ? 10 : 2; e.currentTarget.textContent = big ? '⤡ 小さくする' : '⤢ 大きくする'; };
   if (ro) return;
