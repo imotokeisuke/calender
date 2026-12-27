@@ -566,7 +566,9 @@ function tAgenda(b) {
 const BC = ['#6b7cff', '#f2711c', '#34b27b', '#bf5af2', '#ff2d92', '#0aa5c9'];
 const TZ = [30, 60, 90, 180, 365, 0], TZL = { 30: '1か月', 60: '2か月', 90: '3か月', 180: '半年', 365: '1年', 0: 'すべて' };
 function tGantt() {
-  const grp = [], dts = [], W = Math.max(220, Math.min(window.innerWidth || 390, 430) - 24 - 104 - 40), vis = S.tzv || 0;
+  const vis = S.tzv || 0, showSm = vis === 30, PAD = 36;
+  const W = Math.max(180, Math.min(window.innerWidth || 390, 430) - 24 - 104 - 2 * PAD - 4);
+  const grp = [], dts = [];
   const rep = m => vd(m.due) || (tkids(m.id).map(k => k.due).filter(vd).sort().pop() || '');
   vbooks().forEach((b, bi) => {
     const rs = [];
@@ -576,7 +578,7 @@ function tGantt() {
         const kids = tkids(m.id), cs = kids.filter(k => k.cb), fin = cs.length > 0 && cs.every(k => k.done);
         if (m.pm === 'p' && vd(m.st) && vd(m.due)) per.push({ m, lo: m.st <= m.due ? m.st : m.due, hi: m.st <= m.due ? m.due : m.st, fin });
         else { const d = rep(m); if (d) pts.push({ m, d, fin }); }
-        kids.forEach(k => { if (k.gt && vd(k.due)) sm.push({ k, d: k.due }); });
+        if (showSm) kids.forEach(k => { if (k.gt && vd(k.due)) sm.push({ k, d: k.due }); });
       });
       const ds = pts.map(p => p.d).concat(per.flatMap(p => [p.lo, p.hi]), sm.map(q => q.d)).sort(), l0 = vd(t.st) || ds[0] || vd(t.due), h0 = vd(t.due) || ds[ds.length - 1] || vd(t.st);
       if (!l0) return;
@@ -592,33 +594,41 @@ function tGantt() {
   const a = new Date(Math.min(P(fmt(today)), ...dts)); a.setDate(1);
   let z = new Date(Math.max(...dts)); z.setMonth(z.getMonth() + 1, 1);
   if (vis && z - a < vis * 864e5) { z = new Date(a.getTime() + vis * 864e5); z.setMonth(z.getMonth() + 1, 1); }
-  const span = Math.round((z - a) / 864e5), ppd = vis ? W / vis : W / span, tw = Math.max(W, Math.ceil(span * ppd));
-  const xp = d => (P(d) - a) / 864e5 * ppd, col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
+  const span = Math.round((z - a) / 864e5), ppd = vis ? W / vis : W / span, tw = Math.ceil(span * ppd) + 2 * PAD;
+  const X = d => PAD + (d - a) / 864e5 * ppd, xp = d => X(P(d));
+  const col = { ok: 'var(--ok)', late: 'var(--late)', hot: 'var(--hot)', warn: 'var(--warn)', cool: 'var(--cool)', none: 'var(--none)' };
   const sd = d => { const q = P(d); return `${q.getMonth() + 1}/${q.getDate()}`; }, px = v => v.toFixed(1);
+  /* 日本語は全角ほぼ1文字分、英数字は約0.6文字分で、ラベルの幅を見積もる（重なり防止用） */
+  const tl = (t, fs) => Array.from(t).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? fs : fs * .6), 0) + 8;
+  /* 横方向の範囲が重ならないものを同じ段に入れ、重なるものは別の段に送る */
+  const pack = (arr, gap) => { const lanes = []; arr.sort((p, q) => p.l - q.l).forEach(it => { let k = lanes.findIndex(v => v < it.l - gap); if (k < 0) k = lanes.length; lanes[k] = it.r; it.k = k; }); return lanes.length; };
   let mh = '';
-  for (let m = new Date(a); m < z; m.setMonth(m.getMonth() + 1)) { const n = Math.round((new Date(m.getFullYear(), m.getMonth() + 1, 1) - m) / 864e5); mh += `<span style="left:${px((m - a) / 864e5 * ppd)}px;width:${px(n * ppd)}px">${m.getFullYear() !== a.getFullYear() || m.getMonth() === 0 || m.getTime() === a.getTime() ? m.getFullYear() + '年' : ''}${m.getMonth() + 1}月</span>`; }
-  if (ppd >= 6) for (let d = new Date(a); d < z; d = addD(d, 1)) if ([1, 8, 15, 22].includes(d.getDate())) mh += `<i class="tgtick" style="left:${px((d - a) / 864e5 * ppd)}px">${d.getDate()}</i>`;
+  for (let m = new Date(a); m < z; m.setMonth(m.getMonth() + 1)) { const n = Math.round((new Date(m.getFullYear(), m.getMonth() + 1, 1) - m) / 864e5); mh += `<span style="left:${px(X(m))}px;width:${px(n * ppd)}px">${m.getFullYear() !== a.getFullYear() || m.getMonth() === 0 || m.getTime() === a.getTime() ? m.getFullYear() + '年' : ''}${m.getMonth() + 1}月</span>`; }
+  if (ppd >= 6) for (let d = new Date(a); d < z; d = addD(d, 1)) if ([1, 8, 15, 22].includes(d.getDate())) mh += `<i class="tgtick" style="left:${px(X(d))}px">${d.getDate()}</i>`;
   const sl = vis ? Math.max(0, 104 + xp(fmt(today)) - 190) : 0;
   const body = grp.map(([b, rs, bi]) => `<div class="tgr tgh"><div class="tgl2" style="color:${BC[bi % 6]};font-weight:700">${esc(b.n)}</div></div>` + rs.map(r => {
     const c = BC[bi % 6];
-    /* 線より上：中項目（日付表示）と、年表に出す小項目の点とタイトル。重ならないよう段に分ける */
-    const items = r.pts.map(p => ({ id: p.m.id, t: p.m.t, x: xp(p.d), big: 1, cc: p.fin ? col.ok : col[dcls(tdays(p.d))] }))
-      .concat(r.sm.map(q => ({ id: q.k.id, t: q.k.t, x: xp(q.d), big: 0, cc: q.k.cb && q.k.done ? col.ok : col[dcls(tdays(q.d))] }))).sort((p, q) => p.x - q.x);
-    const up = [];
-    items.forEach(it => { const w = it.t.length * (it.big ? 11 : 10) + 12; let k = up.findIndex(v => v < it.x - 8); if (k < 0) k = up.length; up[k] = it.x - 6 + w; it.k = k; });
-    const y0 = 6 + up.length * 17 + 12;
-    /* 線より下：中項目（期間表示）。始点の下に「名前→」、終点の下に「←名前」 */
-    const pr = r.per.map(p => { const w = (p.m.t.length + 1) * 10 + 6, xl = xp(p.lo), xh = xp(p.hi); return { p, w, xl, xh, two: xh - xl < 2 * w + 6, a0: Math.min(xl, xh - w), b0: Math.max(xh, xl + w) }; }).sort((p, q) => p.a0 - q.a0);
-    const dn = [];
-    pr.forEach(q => { let k = dn.findIndex(v => v.e < q.a0 - 6); if (k < 0) { k = dn.length; dn.push({ e: 0, h: 0 }); } dn[k].e = q.b0; dn[k].h = Math.max(dn[k].h, q.two ? 44 : 32); q.k = k; });
-    const ly = []; let acc = 0; dn.forEach(l => { ly.push(acc); acc += l.h; });
-    const h = y0 + (dn.length ? acc : 12) + 12, xl = xp(r.lo), xh = xp(r.hi);
+    /* ① 大項目の線より上：小項目（1か月表示のときだけ）。タイトルは点の真上、段を分けて重ならないようにする */
+    const su = r.sm.map(q => { const x = xp(q.d), w = tl(q.k.t, 10); return { id: q.k.id, t: q.k.t, x, l: x - w / 2, r: x + w / 2, cc: q.k.cb && q.k.done ? col.ok : col[dcls(tdays(q.d))] }; });
+    const nu = su.length ? pack(su, 6) : 0, y0 = (nu ? nu * 16 + 8 : 6) + 10;
+    /* ② 大項目の線の上に点で並ぶ中項目（日付表示）。タイトルは点の真下 */
+    const sp = r.pts.map(p => { const x = xp(p.d), w = tl(p.m.t, 11); return { id: p.m.id, t: p.m.t, x, l: x - w / 2, r: x + w / 2, cc: p.fin ? col.ok : col[dcls(tdays(p.d))] }; });
+    const nd = sp.length ? pack(sp, 6) : 0;
+    /* ③ 大項目の線より下：中項目（期間表示）。始点・終点に点、タイトルは線の中心の真下 */
+    const pr = r.per.map(p => { const xl = xp(p.lo), xh = xp(p.hi), xc = (xl + xh) / 2, w = tl(p.m.t, 11); return { p, xl, xh, xc, l: Math.min(xl - 6, xc - w / 2), r: Math.max(xh + 6, xc + w / 2) }; });
+    const np = pr.length ? pack(pr, 6) : 0;
+    const dBase = y0 + 12, pBase = dBase + (nd ? nd * 16 + 6 : 0), h = pBase + (np ? np * 34 : 0) + 10;
+    const xl = xp(r.lo), xh = xp(r.hi);
     const bigLine = `<div class="tgb ${r.dv ? 'dv' : ''}" data-g="${esc(r.t.id)}" style="left:${px(xl)}px;width:${px(Math.max(xh - xl, 2))}px;top:${y0 - 1}px;background:${c}"></div><i class="tgcap" style="left:${px(xl)}px;top:${y0 - 5}px;border-color:${c}"></i>${xh > xl ? `<i class="tgcap" style="left:${px(xh)}px;top:${y0 - 5}px;border-color:${c}"></i>` : ''}`;
-    const periods = pr.map(q => { const yk = y0 + ly[q.k], m = q.p.m, cc = q.p.fin ? col.ok : c; return `<div class="tgp" data-g="${esc(m.id)}" style="left:${px(q.xl)}px;width:${px(Math.max(q.xh - q.xl, 3))}px;top:${yk - 3}px;background:${cc}"></div><button class="tgps" data-g="${esc(m.id)}" style="left:${px(q.xl)}px;top:${yk + 7}px">${esc(m.t)}→</button><button class="tgpe" data-g="${esc(m.id)}" style="left:${px(q.xh)}px;top:${yk + 7 + (q.two ? 13 : 0)}px">←${esc(m.t)}</button>`; }).join('');
-    const dots = items.map(it => { const ly0 = 4 + it.k * 17; return `<i class="tgst" style="left:${px(it.x)}px;top:${ly0 + 15}px;height:${Math.max(y0 - ly0 - (it.big ? 22 : 20), 2)}px;background:${it.cc}"></i><button class="tgtx ${it.big ? '' : 'sm'}" data-g="${esc(it.id)}" style="left:${px(it.x - 6)}px;top:${ly0}px">${esc(it.t)}</button><button class="tgd ${it.big ? '' : 'sm'}" data-g="${esc(it.id)}" aria-label="${esc(it.t)}" style="left:${px(it.x)}px;top:${y0 - (it.big ? 7 : 4)}px;background:${it.cc}"></button>`; }).join('');
-    return `<div class="tgr" style="height:${h}px"><div class="tgl2" data-g="${esc(r.t.id)}">${esc(r.t.ic || '')} ${esc(r.t.t)}<small>${sd(r.lo)}〜${sd(r.hi)}</small></div><div class="tgc" style="width:${tw}px">${bigLine}${periods}${dots}</div></div>`;
+    const smalls = su.map(it => { const ty = (nu - 1 - it.k) * 16 + 4; return `<i class="tgst" style="left:${px(it.x)}px;top:${ty + 15}px;height:${Math.max(y0 - 5 - (ty + 15), 2)}px;background:${it.cc}"></i><button class="tgtx sm" data-g="${esc(it.id)}" style="left:${px(it.x)}px;top:${ty}px">${esc(it.t)}</button><button class="tgd sm" data-g="${esc(it.id)}" aria-label="${esc(it.t)}" style="left:${px(it.x)}px;top:${y0 - 5}px;background:${it.cc}"></button>`; }).join('');
+    const dates = sp.map(it => `<button class="tgd" data-g="${esc(it.id)}" aria-label="${esc(it.t)}" style="left:${px(it.x)}px;top:${y0 - 7}px;background:${it.cc}"></button><button class="tgtx" data-g="${esc(it.id)}" style="left:${px(it.x)}px;top:${dBase + it.k * 16}px">${esc(it.t)}</button>`).join('');
+    const periods = pr.map(q => {
+      const m = q.p.m, lt = pBase + q.k * 34, ec = q.p.fin ? col.ok : col[dcls(tdays(q.p.hi))], lc = q.p.fin ? col.ok : c;
+      return `<div class="tgp" data-g="${esc(m.id)}" style="left:${px(q.xl)}px;width:${px(Math.max(q.xh - q.xl, 2))}px;top:${lt + 5}px;background:${lc}"></div><button class="tgd pe" data-g="${esc(m.id)}" aria-label="${esc(m.t)}（始点）" style="left:${px(q.xl)}px;top:${lt + 2}px;background:${lc}"></button><button class="tgd pe" data-g="${esc(m.id)}" aria-label="${esc(m.t)}（終点）" style="left:${px(q.xh)}px;top:${lt + 2}px;background:${ec}"></button><button class="tgtx" data-g="${esc(m.id)}" style="left:${px(q.xc)}px;top:${lt + 17}px">${esc(m.t)}</button>`;
+    }).join('');
+    return `<div class="tgr" style="height:${h}px"><div class="tgl2" data-g="${esc(r.t.id)}">${esc(r.t.ic || '')} ${esc(r.t.t)}<small>${sd(r.lo)}〜${sd(r.hi)}</small></div><div class="tgc" style="width:${tw}px">${bigLine}${smalls}${dates}${periods}</div></div>`;
   }).join('')).join('');
-  return ctl + `<div class="tgt" data-sl="${Math.round(sl)}"><div class="tgi" style="width:${104 + tw + 40}px"><div class="tgm" style="width:${tw}px">${mh}</div>${body}<div class="ttoday" style="left:${px(104 + xp(fmt(today)))}px"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div><div class="tnote">薄い線＝大項目の実施期間、濃い線＝中項目の期間、大きい点＝中項目、小さい点＝小項目です。点や線、名前をタップすると内容が出ます</div>`;
+  return ctl + `<div class="tgt" data-sl="${Math.round(sl)}"><div class="tgi" style="width:${104 + tw}px"><div class="tgm" style="width:${tw}px">${mh}</div>${body}<div class="ttoday" style="left:${px(104 + xp(fmt(today)))}px"></div></div></div><div class="tleg" style="margin-top:8px"><span class="tg s-late">● 期限切れ</span><span class="tg s-hot">● 3日以内</span><span class="tg s-warn">● 7日以内</span><span class="tg s-cool">● 30日以内</span><span class="tg s-none">● それ以降</span><span class="tg s-ok">● 完了</span></div><div class="tnote">薄い線＝大項目の実施期間、濃い線＝中項目の期間（両端が始点・終点）、線上の点＝中項目（日付）。タイトルは点や線の下に出ます。${showSm ? '' : '小項目は、表示範囲を「1か月」にすると出ます。'}点や線、名前をタップすると内容が出ます</div>`;
 }
 function tInfo(id) {
   const x = tfind(id); if (!x) return;
